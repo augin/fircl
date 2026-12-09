@@ -250,3 +250,117 @@ jobs:
                 --clobber
             fi
           done
+
+  # The packages land in the apt repository behind deb.augin.ru, the same way ncmanager
+  # publishes: pool + per-arch Packages + signed Release in augin/augin.github.io.
+  # Runs after every architecture has uploaded its assets, so the download sees them all.
+  publish_apt:
+    name: Publish to deb.augin.ru
+    needs: build
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'release' || inputs.release_tag != '' }}
+    env:
+      APT_REPO: augin/augin.github.io
+      APT_BRANCH: main
+      DISTRIBUTION: stable
+      COMPONENT: main
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+      GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+      KEY_ID: ${{ secrets.APT_GPG_KEY_ID }}
+    steps:
+      # apt-ftparchive (apt-utils) is not preinstalled on newer runner images.
+      - name: Install apt-utils
+        run: sudo apt-get update && sudo apt-get install -y apt-utils
+
+      - name: Download .deb from the release
+        run: |
+          mkdir -p incoming
+          gh release download "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "*.deb" --dir incoming/
+          ls -la incoming/
+
+      - name: Import GPG key
+        run: |
+          echo "$GPG_PRIVATE_KEY" | gpg --batch --import
+          FINGERPRINT=$(gpg --list-keys --with-colons "$KEY_ID" | grep '^fpr' | head -1 | cut -d: -f10)
+          echo "Fingerprint: $FINGERPRINT"
+          echo "${FINGERPRINT}:6:" | gpg --batch --import-ownertrust --pinentry-mode=loopback
+
+      - name: Clone APT repository
+        run: |
+          git clone "https://x-access-token:${{ secrets.APT_REPO_TOKEN }}@github.com/${{ env.APT_REPO }}.git" apt-repo
+          cd apt-repo
+          git config user.name "APT Bot"
+          git config user.email "apt@augin.ru"
+
+      - name: Add .deb to pool
+        run: |
+          cd apt-repo
+          mkdir -p pool/main
+          cp ../incoming/*.deb pool/main/ || true
+
+          # Prune old versions — keep the last 4 per package (both architectures of a version go together)
+          for PKG in $(ls pool/main/*.deb 2>/dev/null | xargs -n1 basename | cut -d'_' -f1 | sort -u); do
+            VERSIONS=$(ls pool/main/${PKG}_*.deb 2>/dev/null | xargs -n1 basename | cut -d'_' -f2 | sort -V | uniq)
+            COUNT=$(echo "$VERSIONS" | grep -c . || true)
+            if [ "$COUNT" -gt 4 ]; then
+              OLD=$(echo "$VERSIONS" | head -n -4)
+              for VER in $OLD; do
+                rm -f pool/main/${PKG}_${VER}_*.deb
+                echo "Pruned ${PKG}_${VER}"
+              done
+            fi
+          done
+
+          echo "--- Pool contents:"
+          ls -la pool/main/
+
+      - name: Generate Packages index
+        run: |
+          cd apt-repo
+          apt-ftparchive packages pool/main/ > Packages.all
+          python3 - <<'PY'
+          from pathlib import Path
+
+          text = Path("Packages.all").read_text()
+          for arch in ("amd64", "arm64"):
+              keep = []
+              for stanza in text.split("\n\n"):
+                  if f"Architecture: {arch}\n" in stanza + "\n":
+                      keep.append(stanza)
+              out = Path(f"dists/stable/main/binary-{arch}/Packages")
+              out.parent.mkdir(parents=True, exist_ok=True)
+              out.write_text("\n\n".join(keep) + ("\n" if keep else ""))
+              print(f"{arch}: {len(keep)} package(s)")
+          PY
+          rm Packages.all
+          gzip -9fk dists/stable/main/binary-amd64/Packages
+          gzip -9fk dists/stable/main/binary-arm64/Packages
+
+      - name: Generate Release file
+        run: |
+          cd apt-repo
+          apt-ftparchive -c apt-release.conf release dists/${{ env.DISTRIBUTION }}/ \
+            > dists/${{ env.DISTRIBUTION }}/Release
+
+      - name: Sign repository
+        run: |
+          cd apt-repo
+          gpg --yes --batch --pinentry-mode loopback --clearsign \
+            -o dists/${{ env.DISTRIBUTION }}/InRelease \
+            dists/${{ env.DISTRIBUTION }}/Release
+          gpg --yes --batch --pinentry-mode loopback --armor --detach-sign \
+            -o dists/${{ env.DISTRIBUTION }}/Release.gpg \
+            dists/${{ env.DISTRIBUTION }}/Release
+          gpg --yes --batch --export "${KEY_ID}" > signing-key.gpg
+          gpg --yes --batch --armor --export "${KEY_ID}" > signing-key.asc
+
+      - name: Push to APT repository
+        run: |
+          cd apt-repo
+          git add -A
+          git diff --cached --quiet && echo "No changes" && exit 0
+          git commit -m "Update: ${{ env.RELEASE_TAG }} — $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          git pull --rebase "https://x-access-token:${{ secrets.APT_REPO_TOKEN }}@github.com/${{ env.APT_REPO }}.git" ${{ env.APT_BRANCH }}
+          git push "https://x-access-token:${{ secrets.APT_REPO_TOKEN }}@github.com/${{ env.APT_REPO }}.git" ${{ env.APT_BRANCH }}

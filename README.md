@@ -48,7 +48,30 @@ firc перехватывает DNS-запросы клиентов. Домен�
 
 ## Установка
 
-Пакеты публикуются на странице [Releases](https://github.com/hoaxisr/firc/releases). Вариантов два — по архитектуре:
+### Из репозитория (рекомендуется)
+
+Репозиторий `deb.augin.ru` содержит пакеты для amd64 и arm64 и обновляется обычным `apt upgrade`:
+
+```shell
+curl -fsSL http://deb.augin.ru/signing-key.gpg | sudo gpg --dearmor \
+  -o /usr/share/keyrings/augin.gpg
+
+echo "deb [signed-by=/usr/share/keyrings/augin.gpg] http://deb.augin.ru/ stable main" \
+  | sudo tee /etc/apt/sources.list.d/augin.list
+
+sudo apt update
+sudo apt install firc
+```
+
+Обновления — обычным apt:
+
+```shell
+sudo apt update && sudo apt upgrade firc
+```
+
+### Из релизов
+
+Пакеты публикуются и на странице [Releases](https://github.com/augin/fircl/releases). Вариантов два — по архитектуре:
 
 | Архитектура | Пакет |
 |---|---|
