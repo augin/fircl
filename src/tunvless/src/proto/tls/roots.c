@@ -1,8 +1,8 @@
 /* Where the trusted roots for security=tls come from.
  *
  * certverify.c reads ONE PEM bundle per process. Which file that is: --ca on the command line,
- * then SSL_CERT_FILE, then the first bundle that exists among the usual places — Entware's
- * ca-bundle package first, then the common Linux distributions. Nothing found leaves the
+ * then SSL_CERT_FILE, then the first bundle that exists among the usual Linux distributions.
+ * Nothing found leaves the
  * path to certverify's own default, which then fails with "no root store" for security=tls nodes
  * (Reality and none do not need roots).
  */
@@ -18,8 +18,6 @@
 static const char *g_cert_roots;
 
 static const char *const DEFAULT_BUNDLES[] = {
-    "/opt/etc/ssl/certs/ca-certificates.crt",  /* Entware ca-bundle */
-    "/opt/etc/ssl/cert.pem",                   /* Entware ca-bundle, link to the above */
     "/etc/ssl/certs/ca-certificates.crt",      /* Debian, Ubuntu, Alpine, Arch, OpenWrt */
     "/etc/pki/tls/certs/ca-bundle.crt",        /* Fedora, RHEL */
     "/etc/ssl/ca-bundle.pem",                  /* openSUSE */
