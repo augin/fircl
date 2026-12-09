@@ -8,8 +8,10 @@
 #include "firc/iptables.h"
 
 #define FIRC_REDIR_CHAIN_SUFFIX "REDIR"
-#define FIRC_REDIR_ACL_CHAIN "_NDM_ACL_IN"
-#define FIRC_REDIR_ACL_OUT_CHAIN "_NDM_ACL_OUT"
+/* Optional per-interface deny chains an admin keeps in filter; when present, kernel TCP skips the interfaces
+   they deny. Absent chains read as "no denies". */
+#define FIRC_REDIR_ACL_CHAIN "_FIRC_ACL_IN"
+#define FIRC_REDIR_ACL_OUT_CHAIN "_FIRC_ACL_OUT"
 
 typedef struct {
     uint32_t mark;

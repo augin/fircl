@@ -1,8 +1,8 @@
 # Building firc
 
-firc ships as an `.ipk` for Keenetic routers running Entware. The supported
-targets are the files in `config/entware/`: `aarch64-3.10_kn`,
-`mipsel-3.4_kn` and `mips-3.4_kn` (big-endian).
+firc ships as a `.deb` for Debian Linux. The supported targets are `amd64`
+and `arm64`; `TARGET` in `.config` picks one, `config/debian/` holds the
+per-target files.
 
 ## Configure
 
@@ -10,12 +10,16 @@ targets are the files in `config/entware/`: `aarch64-3.10_kn`,
 cp .config.example .config
 ```
 
-`.config` sets `PLATFORM` (always `entware`), `TARGET` (one of the names in
-`config/entware/`), and optionally `CROSS_COMPILE` (a toolchain prefix such
-as `mipsel-linux-gnu-`) and `SYSROOT`. With both left empty the backend is
-built for the host, which is what the tests use. Entware is glibc: build
-against the Entware SDK's toolchain and sysroot, never against musl or the
-host's glibc.
+`.config` sets `TARGET` (`amd64` or `arm64`) and optionally `CROSS_COMPILE`
+(a toolchain prefix such as `aarch64-linux-gnu-`) and `SYSROOT`. With both
+left empty the backend is built for the host, which is what the tests use.
+A cross build for arm64 from an amd64 host looks like this in `.config`:
+
+```
+TARGET=arm64
+CROSS_COMPILE=aarch64-linux-gnu-
+SYSROOT=/path/to/arm64-sysroot
+```
 
 ## Build and package
 
@@ -24,19 +28,23 @@ From the repository root:
 ```sh
 make all              # download dependencies, build, package
 make build            # backend and frontend only
-make build_backend    # the C daemon only
+make build_backend    # the C daemon and the tunvless client
 make build_frontend   # the Svelte WebUI only
-make package          # the .ipk
+make package          # the .deb (package_deb)
 make clean            # remove all build artifacts
-make clear            # remove the build dir for the current PLATFORM/TARGET and the frontend dist
+make clear            # remove the build dir for the current TARGET and the frontend dist
 ```
 
-Build output lands in `.build/<PLATFORM>_<TARGET>/`; the packages in `.build/`.
+`make package` is `package_deb`: it assembles the root tree and packs it with
+`dpkg-deb`. Build output lands in `.build/<TARGET>/`, the package in
+`.build/firc_<version>-<revision>_<TARGET>.deb`. Building the backend also
+fetches the libraries tunvless vendors (ngtcp2, wolfSSL, zlib, brotli, zstd).
 
 ## Backend
 
-The daemon is C11 in `src/backend-c/`. Host libraries: libyaml, PCRE2,
-libmnl, cJSON, libcurl and zlib (development headers). From `src/backend-c/`:
+The daemon is C11 in `src/backend-c/`. Build dependencies (Debian package
+names): `build-essential`, `libyaml-dev`, `libpcre2-dev`, `libmnl-dev`,
+`libcjson-dev`, `libcurl4-openssl-dev`, `zlib1g-dev`. From `src/backend-c/`:
 
 ```sh
 make                          # build/host/fircd and the test tools

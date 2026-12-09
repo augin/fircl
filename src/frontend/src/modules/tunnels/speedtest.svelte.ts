@@ -24,7 +24,7 @@ export function mbpsText(v: number | null | undefined): string {
 }
 
 export const noIperf3 = () =>
-  t("iperf3 not found: install the iperf3 component or `opkg install iperf3`");
+  t("iperf3 not found: install the iperf3 package or `apt install iperf3`");
 
 export const busyText = (ports: string) =>
   t(

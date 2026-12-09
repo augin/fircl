@@ -6,7 +6,6 @@ import {
   type BlockAnswer,
   type GroupResolve,
   type GroupResolver,
-  type SystemResolvers,
 } from "../../types";
 import type { ResolverListProblem } from "../../utils/resolver-validators";
 import { failureNote, resolverNote } from "../logs/journal";
@@ -67,16 +66,8 @@ export function serverProblemText(
   return "";
 }
 
-export function firmwareServersFor(list: SystemResolvers["resolvers"], iface: string): string[] {
-  return list.find((r) => r.interface === iface)?.servers ?? [];
-}
-
-export function serverSuggestions(list: SystemResolvers["resolvers"]): string[] {
-  const out: string[] = [];
-  for (const s of [...list.flatMap((r) => r.servers), ...WELL_KNOWN_RESOLVERS]) {
-    if (!out.includes(s)) out.push(s);
-  }
-  return out;
+export function serverSuggestions(): string[] {
+  return [...WELL_KNOWN_RESOLVERS];
 }
 
 export function isSavedAutoUnchanged(
@@ -94,13 +85,12 @@ export function isSavedAutoUnchanged(
 export function autoEffectiveServers(params: {
   isEditingSavedAuto: boolean;
   resolver: GroupResolver | undefined;
-  firmwareServers: string[];
   desync?: boolean;
 }): string[] {
-  const { isEditingSavedAuto, resolver, firmwareServers, desync = false } = params;
+  const { isEditingSavedAuto, resolver, desync = false } = params;
   const saved = resolver?.source === "firmware" || resolver?.source === "desync-default";
   if (isEditingSavedAuto && saved) return resolver.servers;
-  return desync ? DESYNC_DOH : firmwareServers;
+  return desync ? DESYNC_DOH : [];
 }
 
 export function submittedResolve(
@@ -218,5 +208,5 @@ export function autoEffectiveLine(
     params.desync || (params.isEditingSavedAuto && params.resolver?.source === "desync-default");
   return idle
     ? t("the DoH default is not in use right now — common upstream")
-    : t("the firmware has no DNS for this interface — common upstream");
+    : t("common upstream");
 }

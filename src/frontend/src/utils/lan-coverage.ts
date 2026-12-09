@@ -1,13 +1,5 @@
-import type { DeviceSelector } from "../types";
-import {
-  foldManual,
-  hostRows,
-  rowState,
-  selectorMode,
-  splitSelector,
-  type Host,
-  type PickerPolicy,
-} from "./device-picker";
+import type { DeviceSelector, Host } from "../types";
+import { foldManual, hostRows, rowState, selectorMode, splitSelector } from "./device-picker";
 
 export type Uncovered = { segment: string; groups: string[] };
 
@@ -17,15 +9,9 @@ export function outsideLan(h: Host): boolean {
   return h.intercepted === false;
 }
 
-export function policyOutside(hosts: Host[], policy: string): number {
-  const macs = new Set(hosts.filter((h) => h.policy === policy && outsideLan(h)).map((h) => h.mac));
-  return macs.size;
-}
-
 export function uncoveredSegments(
   groups: CoveringGroup[],
   hosts: Host[],
-  policies: PickerPolicy[],
   link: string[],
 ): Uncovered[] {
   const bySegment = new Map<string, string[]>();
@@ -36,7 +22,7 @@ export function uncoveredSegments(
     for (const row of hostRows(hosts, picked)) {
       const seg = row.segment;
       if (!outsideLan(row) || seg === undefined || link.includes(seg)) continue;
-      if (!rowState(row, picked, policies, mode).on) continue;
+      if (!rowState(row, picked, mode).on) continue;
       const names = bySegment.get(seg) ?? [];
       if (!names.includes(g.name)) names.push(g.name);
       bySegment.set(seg, names);

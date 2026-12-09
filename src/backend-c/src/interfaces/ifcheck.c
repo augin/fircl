@@ -18,7 +18,7 @@
 
 #include "firc/dnswire.h"
 #include "firc/duration.h"
-#include "firc/keenetic_rci.h"
+#include "firc/ifmeta.h"
 #include "firc/rand.h"
 #include "firc/sub_fetch.h"
 
@@ -396,13 +396,13 @@ static void post(firc_ifcheck_t *c, batch_t *b) {
     }
 }
 
-static firc_err_t rci_wan(const firc_ifcheck_job_t *jobs, size_t n, bool *wan, void *ud) {
+static firc_err_t table_wan(const firc_ifcheck_job_t *jobs, size_t n, bool *wan, void *ud) {
     const _Atomic bool *stop = ud;
     if (atomic_load(stop)) { return FIRC_ERR_CANCELED; }
-    firc_kn_aliases_t a = {0};
-    firc_err_t err = firc_kn_get_iface_aliases(&a);
-    for (size_t i = 0; err == FIRC_OK && i < n; i++) { wan[i] = firc_kn_aliases_inet(&a, jobs[i].iface); }
-    firc_kn_aliases_free(&a);
+    firc_iface_metas_t m = {0};
+    firc_err_t err = firc_iface_metas_get(&m);
+    for (size_t i = 0; err == FIRC_OK && i < n; i++) { wan[i] = firc_iface_metas_wan(&m, jobs[i].iface); }
+    firc_iface_metas_free(&m);
     return err;
 }
 
@@ -427,7 +427,7 @@ static void learn_wan(firc_ifcheck_t *c, const char *iface, bool wan) {
 }
 
 static firc_err_t pick_wan(firc_ifcheck_t *c, const firc_ifcheck_job_t *jobs, size_t n, bool *wan) {
-    firc_err_t err = g_wan_fn != NULL ? g_wan_fn(jobs, n, wan, g_wan_ud) : rci_wan(jobs, n, wan, &c->stop);
+    firc_err_t err = g_wan_fn != NULL ? g_wan_fn(jobs, n, wan, g_wan_ud) : table_wan(jobs, n, wan, &c->stop);
     for (size_t i = 0; i < n; i++) {
         if (err == FIRC_OK) {
             learn_wan(c, jobs[i].iface, wan[i]);

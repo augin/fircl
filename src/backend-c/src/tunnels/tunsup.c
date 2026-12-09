@@ -110,8 +110,6 @@ typedef struct slot {
     size_t n_refused_h;
     size_t *map_want;
     size_t n_map_want;
-    bool gated;
-    uint32_t gate_gen;
     bool starved;
     int64_t recovered_ms;
     int64_t nudged_ms;
@@ -133,15 +131,12 @@ struct firc_tunsup {
     void *ud;
     firc_tun_reap_fn on_reap;
     void *reap_ud;
-    firc_tun_gate_fn gate;
-    void *gate_ud;
     pthread_t loop_thread;
     slot_t **v;
     size_t n;
     int second_ms;
     bool stopped;
     uint64_t seq;
-    uint32_t gate_seq;
     uint8_t tcp_pool[4];
     uint8_t tcp_pool_len;
     char *check_url;
@@ -153,13 +148,6 @@ struct firc_tunsup {
 
 static void spawn(slot_t *sl);
 static bool device_busy(const slot_t *sl);
-
-static void ungate(slot_t *sl)
-{
-    sl->gate_gen = ++sl->s->gate_seq;
-    sl->gated = false;
-    sl->st.why[0] = 0;
-}
 
 static int64_t now_ms(void)
 {
@@ -1286,7 +1274,7 @@ static bool device_busy(const slot_t *sl)
     return false;
 }
 
-static void spawn_past(slot_t *sl, bool open)
+static void spawn_past(slot_t *sl)
 {
     firc_tunsup_t *s = sl->s;
     const firc_tunnel_t *t = &sl->cfg;
@@ -1298,18 +1286,6 @@ static void spawn_past(slot_t *sl, bool open)
         set_status(sl, FIRC_TUN_ST_STARTING);
         return;
     }
-    if (!open && s->gate != NULL) {
-        uint32_t gen = ++s->gate_seq;
-        sl->gate_gen = gen;
-        if (s->gate(t->id, t->device, firc_tunnel_index(t), gen, s->gate_ud) == FIRC_TUN_GATE_WAIT) {
-            sl->gated = true;
-            snprintf(sl->st.why, sizeof sl->st.why, "waiting for the router");
-            sl->st.n_active = 0;
-            set_status(sl, FIRC_TUN_ST_STARTING);
-            return;
-        }
-    }
-    ungate(sl);
     char addr[20];
     uint8_t addr6[16];
     firc_tun_addr(firc_tunnel_index(t), addr, addr6);
@@ -1485,7 +1461,7 @@ static void spawn_past(slot_t *sl, bool open)
 
 static void spawn(slot_t *sl)
 {
-    spawn_past(sl, false);
+    spawn_past(sl);
 }
 
 static void terminate(slot_t *sl);
@@ -1617,7 +1593,6 @@ static void reconfigure(slot_t *sl, const firc_tunnel_t *t, uint32_t mark, uint3
     snprintf(sl->st.device, sizeof sl->st.device, "%s", t->device);
     sl->next_backoff_s = BACKOFF_BASE_S;
     sl->deferred = false;
-    ungate(sl);
     sl->nudging = false;
     drop_timer(sl->s, &sl->restart_timer);
     if (sl->pid > 0) {
@@ -1832,8 +1807,7 @@ void firc_tunsup_stop(firc_tunsup_t *s, int grace_ms)
         slot_t *sl = s->v[i];
         release_io(sl);
         drop_timer(s, &sl->restart_timer);
-        ungate(sl);
-        sl->stop_pid = sl->pid;
+            sl->stop_pid = sl->pid;
         if (sl->pid > 0) {
             kill(sl->pid, SIGTERM);
         }
@@ -1909,32 +1883,6 @@ void firc_tunsup_set_on_reap(firc_tunsup_t *s, firc_tun_reap_fn fn, void *ud)
 {
     s->on_reap = fn;
     s->reap_ud = ud;
-}
-
-void firc_tunsup_set_gate(firc_tunsup_t *s, firc_tun_gate_fn fn, void *ud)
-{
-    s->gate = fn;
-    s->gate_ud = ud;
-}
-
-void firc_tunsup_gate_open(firc_tunsup_t *s, const char *id, uint32_t gen)
-{
-    slot_t *sl = find_slot(s, id);
-    if (sl == NULL || !sl->gated || sl->gate_gen != gen) {
-        return;
-    }
-    sl->gated = false;
-    spawn_past(sl, true);
-}
-
-bool firc_tunsup_holds_device(const firc_tunsup_t *s, const char *device)
-{
-    for (size_t i = 0; i < s->n; i++) {
-        if (s->v[i]->pid > 0 && strcmp(s->v[i]->run_dev, device) == 0) {
-            return true;
-        }
-    }
-    return false;
 }
 
 void firc_tunsup_set_uplink_ok(firc_tunsup_t *s, const char *id, bool ok)

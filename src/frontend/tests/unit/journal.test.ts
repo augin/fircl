@@ -17,7 +17,6 @@ import {
   groupFilterOptions,
   matches,
   matchesQuery,
-  namedHosts,
   sourceCounts,
   sourceOf,
   SOURCES,
@@ -468,33 +467,31 @@ describe("the group filter's options", () => {
   });
 });
 
-const host = (ip: string, name: string, ip6: string[] = []) => ({
-  mac: "aa:00:00:00:00:01",
-  name,
-  ip,
-  ip6,
-  active: true,
-  registered: true,
-  policy: "",
-});
+const host = (ip: string, mac: string, ip6: string[] = []) => ({ mac, ip, ip6 });
 
 describe("deviceNames", () => {
-  // Catches a device known only by an IPv6 address, or one compared case-sensitively, shown without its name.
+  // Catches a device known only by an IPv6 address, or one compared case-sensitively, shown without its MAC.
   it("names every address a device holds, both families", () => {
-    const names = deviceNames([host("192.168.1.7", "Phone", ["FD00::7"]), host("192.168.1.8", "")]);
-    assert.strictEqual(names.get("192.168.1.7"), "Phone");
-    assert.strictEqual(names.get("fd00::7"), "Phone");
+    const names = deviceNames([
+      host("192.168.1.7", "aa:00:00:00:00:01", ["FD00::7"]),
+      host("192.168.1.8", ""),
+    ]);
+    assert.strictEqual(names.get("192.168.1.7"), "aa:00:00:00:00:01");
+    assert.strictEqual(names.get("fd00::7"), "aa:00:00:00:00:01");
     assert.strictEqual(names.has("192.168.1.8"), false);
   });
 });
 
 describe("matchesQuery by device", () => {
-  // Catches the search ignoring the name the row shows, so typing "phone" finds nothing.
-  it("matches an event by the name of the device that asked", () => {
-    const names = deviceNames([host("192.168.1.42", "Phone")]);
-    assert.strictEqual(matchesQuery(dns({ client: "192.168.1.42" }), "PHONE", names), true);
-    assert.strictEqual(matchesQuery(bypass({ client: "192.168.1.42" }), "phone", names), true);
-    assert.strictEqual(matchesQuery(dns({ client: "192.168.1.43" }), "phone", names), false);
+  // Catches the search ignoring the MAC the row shows, so typing it finds nothing.
+  it("matches an event by the MAC of the device that asked", () => {
+    const names = deviceNames([host("192.168.1.42", "aa:00:00:00:00:2a")]);
+    assert.strictEqual(
+      matchesQuery(dns({ client: "192.168.1.42" }), "AA:00:00:00:00:2A", names),
+      true,
+    );
+    assert.strictEqual(matchesQuery(bypass({ client: "192.168.1.42" }), "aa:00", names), true);
+    assert.strictEqual(matchesQuery(dns({ client: "192.168.1.43" }), "aa:00", names), false);
   });
 });
 
@@ -742,32 +739,5 @@ describe("the interface check's lines", () => {
     // catches: a pattern loose enough to rewrite another module's line
     const other = line("list Ads: fetch failed: timeout");
     assert.strictEqual(describeLog(other, tr), other.message);
-  });
-});
-
-describe("namedHosts", () => {
-  // Catches a peer left nameless, or taking the name of a device the router lists at that address.
-  it("adds the peers whose address no listed device holds", () => {
-    const tv = { mac: "aa:00:00:00:00:01", name: "TV", ip: "192.168.1.5", ip6: ["FD00::5"] };
-    const nameless = { mac: "aa:00:00:00:00:02", name: "", ip: "10.9.0.3", ip6: [] };
-    const names = deviceNames(
-      namedHosts(
-        [tv, nameless],
-        [
-          { ip: "10.9.0.2", name: "Phone" },
-          { ip: "192.168.1.5", name: "Old peer" },
-          { ip: "10.9.0.3", name: "Laptop" },
-        ],
-      ),
-    );
-    assert.deepStrictEqual(
-      [...names],
-      [
-        ["192.168.1.5", "TV"],
-        ["fd00::5", "TV"],
-        ["10.9.0.2", "Phone"],
-        ["10.9.0.3", "Laptop"],
-      ],
-    );
   });
 });

@@ -5,8 +5,6 @@
   import { hosts } from "../../../data/hosts.svelte";
   import { interfaces } from "../../../data/interfaces.svelte";
   import { locale, t } from "../../../data/locale.svelte";
-  import { policies } from "../../../data/policies.svelte";
-  import { fetchResolvers, resolvers } from "../../../data/resolvers.svelte";
   import { ask } from "../../../utils/confirm.svelte";
   import BulkDevicesDialog from "../dialogs/BulkDevicesDialog.svelte";
   import { GROUPS_STORE_CONTEXT, groupTitle, type GroupsStore } from "../groups.svelte";
@@ -110,7 +108,6 @@
     dnsError = "";
     typing = false;
     settled = false;
-    void fetchResolvers();
   }
 
   async function pickOwn() {
@@ -163,9 +160,7 @@
       changing.includes(g)
         ? t("{group}: {now} → every device")
             .replace("{group}", () => groupTitle(g))
-            .replace("{now}", () =>
-              coverageLabel(g.devices, hosts.list, policies.list, t, locale.current),
-            )
+            .replace("{now}", () => coverageLabel(g.devices, hosts.list, t, locale.current))
         : t("{group}: already every device, unchanged").replace("{group}", () => groupTitle(g)),
     );
     const ok = await ask({
@@ -367,7 +362,7 @@
                   onkeydown={onServerKey}
                 />
                 <datalist id="bulk-dns-servers">
-                  {#each serverSuggestions(resolvers.list) as s}
+                  {#each serverSuggestions() as s}
                     <option value={s}></option>
                   {/each}
                 </datalist>
@@ -411,9 +406,7 @@
             <span class="bulk-menu-text">
               <span class="bulk-menu-label">{t("Edit…")}</span>
               <span class="bulk-menu-desc"
-                >{t(
-                  "Add or remove devices and policies; everything else stays as each group has it",
-                )}</span
+                >{t("Add or remove devices; everything else stays as each group has it")}</span
               >
             </span>
           </DropdownMenu.Item>

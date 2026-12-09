@@ -191,7 +191,7 @@ export async function waitForUpdate(
     if (phase === "failed" && res) {
       generation++;
       update.res = res;
-      settings.updateExit = res.result?.version === tag ? res.result.opkgExit : null;
+      settings.updateExit = res.result?.version === tag ? res.result.installExit : null;
       settings.restartFailure = "not-installed";
       settings.restarting = false;
       update.installing = false;

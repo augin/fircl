@@ -288,12 +288,8 @@ test.describe("Duplicate Indicators - recompute on change", () => {
           hosts: [
             {
               mac: "aa:00:00:00:00:03",
-              name: "Phone",
               ip: "192.168.1.7",
               ip6: [],
-              active: true,
-              registered: true,
-              policy: "",
             },
           ],
         },

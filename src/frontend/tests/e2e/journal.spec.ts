@@ -351,12 +351,8 @@ test("a DNS row names the device that asked, beside its address", async ({ page 
         hosts: [
           {
             mac: "aa:00:00:00:00:01",
-            name: "Phone",
             ip: "192.168.1.42",
             ip6: [],
-            active: true,
-            registered: true,
-            policy: "",
           },
         ],
       },

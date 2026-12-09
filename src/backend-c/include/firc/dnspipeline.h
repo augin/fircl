@@ -55,9 +55,8 @@ firc_dns_verdict_t firc_dns_pipeline_cross_answer(firc_dns_pipeline_t *p, firc_d
                                                   const firc_ip_t *client, firc_dns_resolver_t resolver,
                                                   bool *pool_changed);
 
-/* Without one a "policy:" selector entry matches no device. */
-void firc_dns_pipeline_set_policy_resolver(firc_dns_pipeline_t *p, firc_devsel_policy_fn fn,
-                                           firc_devsel_device_fn device, void *ud);
+/* Without one a mac: selector entry matches no device. */
+void firc_dns_pipeline_set_device_resolver(firc_dns_pipeline_t *p, firc_devsel_device_fn device, void *ud);
 
 /* Owned by the pipeline; NULL when its allocation failed. Loop thread. */
 firc_recall_t *firc_dns_pipeline_recall(firc_dns_pipeline_t *p);

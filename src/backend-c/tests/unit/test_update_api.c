@@ -30,10 +30,10 @@
 #include "firc/update_handoff.h"
 
 #define PAYLOAD_LEN 1000000
-#define IPK_NAME "firc_0.3.0-1_entware_mipsel-3.4_kn.ipk"
+#define PKG_NAME "firc_0.3.0-1_amd64.deb"
 #define PAYLOAD_SHA "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
 #define INTERRUPTED \
-    "the last install did not finish: its installer is gone and left no result; see the system log and opkg status firc"
+    "the last install did not finish: its installer is gone and left no result; see the system log and dpkg -s firc"
 #define FAKE "tests/unit/fixtures/fake_opkg.sh"
 #define FAKE_BIN "tests/unit/fixtures/bin"
 
@@ -57,7 +57,7 @@ static char *g_payload;
 static char g_dl_prefix[96];
 static char g_install_json[2048];
 static char g_no_digest_json[2048];
-static char g_opkg[PATH_MAX];
+static char g_installer[PATH_MAX];
 static char g_path[8192];
 
 typedef struct {
@@ -179,8 +179,8 @@ static bool stub_start(void) {
                  "{\"tag_name\":\"0.3.0\",\"published_at\":\"2026-10-13T08:00:00Z\",\"body\":\"- notes\","
                  "\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"%s\",\"state\":\"uploaded\","
                  "\"size\":%d,%s\"browser_download_url\":\"%s0.3.0/%s\"}]}",
-                 IPK_NAME, PAYLOAD_LEN, digest ? "\"digest\":\"sha256:" PAYLOAD_SHA "\"," : "", g_dl_prefix,
-                 IPK_NAME);
+                 PKG_NAME, PAYLOAD_LEN, digest ? "\"digest\":\"sha256:" PAYLOAD_SHA "\"," : "", g_dl_prefix,
+                 PKG_NAME);
     }
     pthread_mutex_lock(&g_mu);
     g_stop = false;
@@ -345,7 +345,7 @@ static bool daemon_up_with(daemon_t *d, const char *api, const char *prefix, con
         .version = version,
         .target = target,
         .sh = "/bin/sh",
-        .opkg = g_opkg,
+        .installer = g_installer,
         .revision = revision,
         .url_ok = loopback_ok,
         .checked = firc_update_api_checked,
@@ -374,7 +374,7 @@ static bool daemon_up(daemon_t *d, const char *api, const char *version, const c
 
 static bool installer_up(daemon_t *d, const dopts_t *o) {
     const char *version = o != NULL && o->version != NULL ? o->version : "0.1.3";
-    const char *target = o != NULL && o->target != NULL ? o->target : "mipsel-3.4_kn";
+    const char *target = o != NULL && o->target != NULL ? o->target : "amd64";
     if (!daemon_up_with(d, g_api, g_dl_prefix, version, target, 1, o)) { return false; }
     return setenv("FAKE_OPKG_HOLD", d->hold, 1) == 0;
 }
@@ -549,7 +549,7 @@ TEST get_reports_the_build_and_why_it_cannot_install(void) {
 /* Catches a check answered before it ran, or a body that is not the refreshed status. */
 TEST a_check_answers_the_refreshed_status(void) {
     static daemon_t d;
-    ASSERT(daemon_up(&d, g_api, "0.1.3", "mipsel-3.4_kn", 1));
+    ASSERT(daemon_up(&d, g_api, "0.1.3", "amd64", 1));
     cJSON *b = NULL;
     ASSERT_EQ(200, request(&d, "POST", "/api/v1/system/update/check", &b));
     ASSERT(b != NULL);
@@ -576,7 +576,7 @@ TEST a_check_answers_the_refreshed_status(void) {
     ASSERT(str_at(l, "notes") != NULL);
     const cJSON *a = at(l, "asset");
     ASSERT(cJSON_IsObject(a));
-    ASSERT_STR_EQ("firc_0.2.0-1_entware_mipsel-3.4_kn.ipk", str_at(a, "name"));
+    ASSERT_STR_EQ("firc_0.2.0-1_amd64.deb", str_at(a, "name"));
     ASSERT_EQ(829104, (int)num_at(a, "size"));
     cJSON_Delete(b);
     PASS();
@@ -586,7 +586,7 @@ TEST a_check_answers_the_refreshed_status(void) {
 TEST a_rate_limited_check_is_429_with_the_reset_time(void) {
     static daemon_t d;
     set_mode(M_LIMITED);
-    ASSERT(daemon_up(&d, g_api, "0.1.3", "mipsel-3.4_kn", 1));
+    ASSERT(daemon_up(&d, g_api, "0.1.3", "amd64", 1));
     cJSON *b = NULL;
     ASSERT_EQ(429, request(&d, "POST", "/api/v1/system/update/check", &b));
     ASSERT(b != NULL);
@@ -609,7 +609,7 @@ TEST an_unreachable_github_is_502_with_libcurls_words(void) {
     char port[8];
     snprintf(api, sizeof api, "http://127.0.0.1:%u/repos/hoaxisr/firc/releases/latest", (unsigned)ntohs(sa.sin_port));
     snprintf(port, sizeof port, "%u", (unsigned)ntohs(sa.sin_port));
-    bool up = daemon_up(&d, api, "0.1.3", "mipsel-3.4_kn", 1);
+    bool up = daemon_up(&d, api, "0.1.3", "amd64", 1);
     cJSON *b = NULL;
     int status = up ? request(&d, "POST", "/api/v1/system/update/check", &b) : -1;
     close(hole);
@@ -629,7 +629,7 @@ TEST an_unreachable_github_is_502_with_libcurls_words(void) {
 TEST a_client_that_leaves_mid_check_costs_nothing(void) {
     static daemon_t d;
     set_mode(M_HOLD);
-    ASSERT(daemon_up(&d, g_api, "0.1.3", "mipsel-3.4_kn", 1));
+    ASSERT(daemon_up(&d, g_api, "0.1.3", "amd64", 1));
     int fd = send_request(&d, "POST", "/api/v1/system/update/check");
     ASSERT(fd >= 0);
     ASSERT(hits_reach(1, 5000));
@@ -660,7 +660,7 @@ TEST a_client_that_leaves_mid_check_costs_nothing(void) {
 TEST waiting_checks_end_when_the_daemon_stops(void) {
     static daemon_t d;
     set_mode(M_HOLD);
-    ASSERT(daemon_up(&d, g_api, "0.1.3", "mipsel-3.4_kn", 1));
+    ASSERT(daemon_up(&d, g_api, "0.1.3", "amd64", 1));
     int fd = send_request(&d, "POST", "/api/v1/system/update/check");
     ASSERT(fd >= 0);
     ASSERT(hits_reach(1, 5000));
@@ -681,7 +681,7 @@ TEST waiting_checks_end_when_the_daemon_stops(void) {
 TEST a_ninth_waiting_check_is_turned_away(void) {
     static daemon_t d;
     set_mode(M_HOLD);
-    ASSERT(daemon_up(&d, g_api, "0.1.3", "mipsel-3.4_kn", 1));
+    ASSERT(daemon_up(&d, g_api, "0.1.3", "amd64", 1));
     int fds[FIRC_UPDATE_API_WAITING_MAX];
     for (int i = 0; i < FIRC_UPDATE_API_WAITING_MAX; i++) {
         fds[i] = send_request(&d, "POST", "/api/v1/system/update/check");
@@ -804,7 +804,7 @@ static void reap(pid_t pid) {
     waitpid(pid, NULL, 0);
 }
 
-/* Catches the 202 body naming the wrong thing, or the GET not following the job through to opkg's result. */
+/* Catches the 202 body naming the wrong thing, or the GET not following the job through to the installer's result. */
 TEST an_install_answers_202_and_the_status_moves_to_installing(void) {
     static daemon_t d;
     set_holds(true, true);
@@ -815,7 +815,7 @@ TEST an_install_answers_202_and_the_status_moves_to_installing(void) {
     ASSERT(b != NULL);
     ASSERT_EQ(3, cJSON_GetArraySize(b));
     ASSERT_STR_EQ("0.3.0", str_at(b, "version"));
-    ASSERT_STR_EQ(IPK_NAME, str_at(b, "asset"));
+    ASSERT_STR_EQ(PKG_NAME, str_at(b, "asset"));
     ASSERT_EQ(PAYLOAD_LEN, (int)num_at(b, "size"));
     cJSON_Delete(b);
     b = NULL;
@@ -836,7 +836,7 @@ TEST an_install_answers_202_and_the_status_moves_to_installing(void) {
     const cJSON *r = at(b, "result");
     ASSERT_EQ(4, cJSON_GetArraySize(r));
     ASSERT_STR_EQ("0.3.0", str_at(r, "version"));
-    ASSERT_EQ(0, (int)num_at(r, "opkgExit"));
+    ASSERT_EQ(0, (int)num_at(r, "installExit"));
     ASSERT_STR_EQ("Installing firc (0.3.0-1) to root...\nopkg: an error on stderr\n", str_at(r, "log"));
     double now = (double)time(NULL);
     ASSERT(num_at(r, "finishedAt") >= now - 10 && num_at(r, "finishedAt") <= now);
@@ -935,7 +935,7 @@ TEST each_refusal_has_its_status(void) {
     PASS();
 }
 
-/* Catches an install started while S99firc restart is stopping the daemon, which would race opkg's prerm. */
+/* Catches an install started while S99firc restart is stopping the daemon, which would race dpkg's prerm. */
 TEST an_install_is_refused_while_a_restart_is_under_way(void) {
     static daemon_t d;
     ASSERT(installer_up(&d, NULL));
@@ -960,7 +960,7 @@ static bool restart_ran(const daemon_t *d) {
     return access(path, F_OK) == 0;
 }
 
-/* Catches a restart let through while the package downloads or is checked, racing the hand-off to opkg. */
+/* Catches a restart let through while the package downloads or is checked, racing the hand-off to dpkg. */
 TEST a_restart_is_refused_during_the_download_and_the_check(void) {
     static daemon_t d;
     set_holds(true, true);
@@ -996,7 +996,7 @@ TEST a_restart_is_refused_during_the_download_and_the_check(void) {
     PASS();
 }
 
-/* Catches a restarted daemon reporting idle mid-opkg: the WebUI would reload too early, or a restart be allowed. */
+/* Catches a restarted daemon reporting idle mid-install: the WebUI would reload too early, or a restart be allowed. */
 TEST a_new_daemon_reports_an_install_it_did_not_start(void) {
     static daemon_t d;
     ASSERT(installer_up(&d, NULL));
@@ -1034,7 +1034,7 @@ TEST a_new_daemon_reports_an_install_it_did_not_start(void) {
     const cJSON *r = at(b, "result");
     ASSERT(cJSON_IsObject(r));
     ASSERT_STR_EQ("0.3.0", str_at(r, "version"));
-    ASSERT_EQ(0, (int)num_at(r, "opkgExit"));
+    ASSERT_EQ(0, (int)num_at(r, "installExit"));
     ASSERT_EQ((double)finished, num_at(r, "finishedAt"));
     ASSERT_STR_EQ("", str_at(r, "log"));
     cJSON_Delete(b);
@@ -1060,7 +1060,7 @@ TEST an_interrupted_install_is_reported(void) {
 }
 
 /* Catches the settle rule applied in the job but not in the API: the WebUI would see installing for ever. */
-TEST a_refused_install_answers_idle_with_opkgs_exit(void) {
+TEST a_refused_install_answers_idle_with_the_installers_exit(void) {
     static daemon_t d;
     ASSERT(installer_up(&d, NULL));
     unsetenv("FAKE_OPKG_HOLD");
@@ -1070,12 +1070,12 @@ TEST a_refused_install_answers_idle_with_opkgs_exit(void) {
     cJSON *b = NULL;
     ASSERT(idle_with_result(&d, &b));
     ASSERT_STR_EQ("0.3.0", str_at(at(b, "result"), "version"));
-    ASSERT_EQ(255, (int)num_at(at(b, "result"), "opkgExit"));
+    ASSERT_EQ(255, (int)num_at(at(b, "result"), "installExit"));
     cJSON_Delete(b);
     ASSERT_EQ(202, install(&d, "{\"version\":\"0.3.0\"}", NULL));
     b = NULL;
     ASSERT(idle_with_result(&d, &b));
-    ASSERT_EQ(255, (int)num_at(at(b, "result"), "opkgExit"));
+    ASSERT_EQ(255, (int)num_at(at(b, "result"), "installExit"));
     cJSON_Delete(b);
     ASSERT_EQ(2, dl_hits());
     ASSERT_EQ(202, request(&d, "POST", "/api/v1/system/restart", NULL));
@@ -1100,7 +1100,7 @@ SUITE(update_api) {
     RUN_TEST(a_restart_is_refused_during_the_download_and_the_check);
     RUN_TEST(a_new_daemon_reports_an_install_it_did_not_start);
     RUN_TEST(an_interrupted_install_is_reported);
-    RUN_TEST(a_refused_install_answers_idle_with_opkgs_exit);
+    RUN_TEST(a_refused_install_answers_idle_with_the_installers_exit);
 }
 
 static char *read_file(const char *path, size_t *len) {
@@ -1138,7 +1138,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     memset(g_payload, 'a', PAYLOAD_LEN);
-    snprintf(g_opkg, sizeof g_opkg, "%s/%s", cwd, FAKE);
+    snprintf(g_installer, sizeof g_installer, "%s/%s", cwd, FAKE);
     const char *path = getenv("PATH");
     int n = snprintf(g_path, sizeof g_path, "%s/%s:%s", cwd, FAKE_BIN, path != NULL ? path : "/usr/bin:/bin");
     if (n < 0 || (size_t)n >= sizeof g_path || setenv("PATH", g_path, 1) != 0) {

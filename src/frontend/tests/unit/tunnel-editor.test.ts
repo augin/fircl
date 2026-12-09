@@ -18,12 +18,9 @@ import {
   orderAfterDrop,
   orderByLatency,
   parseUplink,
-  policiesLeaving,
   probeWins,
   reasonText,
   restartingDevices,
-  routerName,
-  routerWrite,
   skippedLabels,
   subscriptionError,
   subscriptionIntervals,
@@ -246,7 +243,7 @@ describe("the uplink choice", () => {
       { id: "tunvless2", role: "tunnel" as const },
       { id: "br0", name: "Home", role: "lan" as const },
       { id: "eth2.1", role: "other" as const },
-      { id: "nwg1", ndmsName: "Wireguard1", role: "tunnel" as const },
+      { id: "nwg1", name: "Wireguard1", role: "tunnel" as const },
     ];
     const options = uplinkOptions(set[0], set, ifaces, t);
     assert.deepStrictEqual(
@@ -422,22 +419,12 @@ describe("device names", () => {
     assert.strictEqual(deviceProblem("tunvless99", set, "t0"), null);
   });
 
-  // Catches opkgtun refused, or tunvless1 and opkgtun1 accepted together (they share one device number).
-  it("accepts opkgtun and counts a number once across both prefixes", () => {
+  // Catches an opkgtun name accepted, which the daemon refuses at save.
+  it("refuses an opkgtun name", () => {
     const set = [tn("t0", "tunvless0"), tn("t1", "tunvless1")];
-    assert.strictEqual(deviceProblem("opkgtun5", set, "t0"), null);
-    assert.strictEqual(deviceProblem("opkgtun1", set, "t0") !== null, true);
-    assert.strictEqual(deviceProblem("opkgtun100", set, "t0") !== null, true);
-    assert.strictEqual(deviceProblem("opkgtun01", set, "t0") !== null, true);
-  });
-
-  // Catches the PR's single 0..99 bound for both stems, or the router's OpkgTun limit put on tunvless.
-  it("holds opkgtun to N 0..16 and leaves tunvless at 0..99", () => {
-    const set = [tn("t0", "tunvless0")];
-    assert.strictEqual(deviceProblem("opkgtun17", set, "t0") !== null, true);
-    assert.strictEqual(deviceProblem("opkgtun99", set, "t0") !== null, true);
-    assert.strictEqual(deviceProblem("opkgtun16", set, "t0"), null);
-    assert.strictEqual(deviceProblem("tunvless17", set, "t0"), null);
+    assert.strictEqual(deviceProblem("opkgtun5", set, "t0") !== null, true);
+    assert.strictEqual(deviceProblem("opkgtun16", set, "t0") !== null, true);
+    assert.strictEqual(deviceProblem("tunvless5", set, "t0"), null);
   });
 });
 
@@ -744,106 +731,18 @@ describe("segments kernel TCP skips", () => {
   });
 });
 
-describe("an OpkgTun device", () => {
-  // Catches freeDevice ignoring the router's interfaces, so a new tunnel takes an OpkgTun something else holds.
-  it("picks the first N that no tunnel and no listed opkgtun holds", () => {
-    const ifaces = [{ id: "opkgtun0" }, { id: "opkgtun1" }];
-    assert.strictEqual(freeDevice([tn("t", "tunvless2")], "opkgtun", ifaces), "opkgtun3");
-  });
-
-  // Catches the listed opkgtun numbers held against tunvless, which has no router record to clash with.
-  it("leaves tunvless numbers to the tunnels alone", () => {
-    const ifaces = [{ id: "opkgtun0" }, { id: "tunvless1" }];
-    assert.strictEqual(freeDevice([tn("t", "tunvless2")], "tunvless", ifaces), "tunvless0");
+describe("a new tunnel's device", () => {
+  // Catches freeDevice taking a number another tunnel holds.
+  it("picks the first tunvless number no tunnel holds", () => {
+    assert.strictEqual(freeDevice([tn("t", "tunvless2")]), "tunvless0");
     assert.strictEqual(freeDevice([tn("t", "tunvless0")]), "tunvless1");
+    assert.strictEqual(freeDevice([]), "tunvless0");
   });
 
-  // Catches an opkgtun past the router's limit of 16 offered when every lower one is held.
-  it("gives nothing once opkgtun0 to opkgtun16 are held", () => {
-    const ifaces = Array.from({ length: 17 }, (_, n) => ({ id: `opkgtun${n}` }));
-    assert.strictEqual(freeDevice([], "opkgtun", ifaces), "");
-  });
-
-  // Catches a typed N that the router already holds as another program's OpkgTun accepted.
-  it("refuses an opkgtun the router already lists", () => {
-    const ifaces = [{ id: "opkgtun10" }];
-    assert.notStrictEqual(
-      deviceProblem("opkgtun10", [], "t0", (k) => k, ifaces),
-      null,
-    );
-    assert.strictEqual(
-      deviceProblem("opkgtun11", [], "t0", (k) => k, ifaces),
-      null,
-    );
-    assert.strictEqual(
-      deviceProblem("tunvless10", [], "t0", (k) => k, ifaces),
-      null,
-    );
-  });
-});
-
-describe("the router save hint", () => {
-  // Catches the hint on a tunvless tunnel, which writes nothing to the router.
-  it("is never shown for tunvless", () => {
-    assert.strictEqual(routerWrite(undefined, tn("t", "tunvless3")), null);
-    assert.strictEqual(
-      routerWrite(tn("t", "tunvless3"), tn("t", "tunvless3", { description: "x" })),
-      null,
-    );
-  });
-
-  // Catches a new opkg tunnel, or one whose description changes, saved without the warning.
-  it("names the OpkgTun a save writes", () => {
-    assert.strictEqual(routerWrite(undefined, tn("t", "opkgtun3")), "OpkgTun3");
-    assert.strictEqual(
-      routerWrite(tn("t", "opkgtun3"), tn("t", "opkgtun3", { description: "NL" })),
-      "OpkgTun3",
-    );
-  });
-
-  // Catches the hint on a saved opkg tunnel whose record a save would not touch.
-  it("stays away while the record is unchanged", () => {
-    assert.strictEqual(
-      routerWrite(tn("t", "opkgtun3"), tn("t", "opkgtun3", { filter: "NL", interval: 30 })),
-      null,
-    );
-  });
-});
-
-describe("router policies", () => {
-  // Catches a tunvless device given an OpkgTun name, or the name built from the wrong number.
-  it("routerName names only an opkg device", () => {
-    assert.strictEqual(routerName("opkgtun3"), "OpkgTun3");
-    assert.strictEqual(routerName("opkgtun16"), "OpkgTun16");
-    assert.strictEqual(routerName("tunvless3"), null);
-  });
-
-  // Catches the permit-loss warning missing when the switch goes off, the device changes or the tunnel is deleted, or shown when nothing leaves.
-  it("policiesLeaving names the record only when its policies go", () => {
-    const on = tn("t", "opkgtun3", { routerPolicies: true });
-    assert.strictEqual(
-      policiesLeaving(on, tn("t", "opkgtun3", { routerPolicies: false })),
-      "OpkgTun3",
-    );
-    assert.strictEqual(
-      policiesLeaving(on, tn("t", "opkgtun4", { routerPolicies: true })),
-      "OpkgTun3",
-    );
-    assert.strictEqual(policiesLeaving(on, null), "OpkgTun3");
-    assert.strictEqual(policiesLeaving(on, tn("t", "opkgtun3", { routerPolicies: true })), null);
-    assert.strictEqual(policiesLeaving(tn("t", "opkgtun3"), null), null);
-    assert.strictEqual(
-      policiesLeaving(undefined, tn("t", "opkgtun3", { routerPolicies: true })),
-      null,
-    );
-  });
-
-  // Catches a routerPolicies flip read as a restart, though the daemon keeps the child running.
-  it("restartingDevices ignores the routerPolicies switch", () => {
-    assert.deepStrictEqual(
-      restartingDevices([tn("t", "opkgtun3")], [tn("t", "opkgtun3", { routerPolicies: true })]),
-      [],
-    );
+  // Catches a number past the tunvless range offered when every lower one is held.
+  it("gives nothing once tunvless0 to tunvless99 are held", () => {
+    const all = Array.from({ length: 100 }, (_, n) => tn("t", `tunvless${n}`));
+    assert.strictEqual(freeDevice(all), "");
   });
 });
 

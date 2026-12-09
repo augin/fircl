@@ -35,7 +35,7 @@ app:
     ttlClamp: 2m0s
     maxNames: 4096
   link:
-  - br0
+  - eth0
   update:
     check: false
   check:

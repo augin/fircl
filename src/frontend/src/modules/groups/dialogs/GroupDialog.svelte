@@ -9,8 +9,6 @@
   import { hosts } from "../../../data/hosts.svelte";
   import { interfaces } from "../../../data/interfaces.svelte";
   import { locale, t } from "../../../data/locale.svelte";
-  import { policies } from "../../../data/policies.svelte";
-  import { fetchResolvers, resolvers } from "../../../data/resolvers.svelte";
   import { loadTunnelDevices, tunnelDevices } from "../../../data/tunnel-devices.svelte";
   import GroupIcon from "../components/GroupIcon.svelte";
   import IfacePicker from "../components/IfacePicker.svelte";
@@ -50,7 +48,6 @@
     autoEffectiveLine,
     DESYNC_DOH,
     desyncHintText,
-    firmwareServersFor,
     isSavedAutoUnchanged,
     modeOf,
     serverProblemText,
@@ -290,14 +287,11 @@
     cloudflare = group?.cloudflare ?? false;
     fallbackOn = group?.resolve?.fallback !== false;
     serverErrorShown = serverError;
-    void fetchResolvers();
     void loadTunnelDevices();
     seededFor = key;
   });
 
-  let devicesLabel = $derived(
-    coverageLabel(devicesTarget.devices, hosts.list, policies.list, t, locale.current),
-  );
+  let devicesLabel = $derived(coverageLabel(devicesTarget.devices, hosts.list, t, locale.current));
 
   let isUrlValid = $derived(
     rows.every((_, i) => rowProblem(i) === null) && (url.trim() === "" || canAdd),
@@ -329,14 +323,12 @@
       .slice(0, -1)
       .some((id) => desyncDevices.has(id)),
   );
-  let firmwareServers = $derived(firmwareServersFor(resolvers.list, selectedInterface));
   let isEditingSavedAuto = $derived(isSavedAutoUnchanged(group, mode, selectedInterface, dnsMode));
   let autoLine = $derived(
     autoEffectiveLine(
       {
         isEditingSavedAuto,
         resolver: group?.resolver,
-        firmwareServers,
         desync: onDesync,
       },
       t,
@@ -548,7 +540,7 @@
         aria-describedby={dnsServerHasError ? "gd-dns-server-error gd-dns-hint" : "gd-dns-hint"}
       />
       <datalist id="gd-dns-servers">
-        {#each serverSuggestions(resolvers.list) as s}
+        {#each serverSuggestions() as s}
           <option value={s}></option>
         {/each}
       </datalist>

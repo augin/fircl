@@ -2,7 +2,7 @@
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-POSTINST="$HERE/../../../../files/entware/_ipk/control/postinst"
+POSTINST="$HERE/../../../../files/debian/_deb/postinst"
 GOLDEN="$HERE/golden"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

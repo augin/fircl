@@ -45,7 +45,7 @@ async function setup(page: Page, extra: Record<string, Record<string, unknown>> 
       json: {
         interfaces: [
           { id: "nwg0", name: "vdsina", role: "tunnel" },
-          { id: "nwg1", ndmsName: "Wireguard1", role: "tunnel" },
+          { id: "nwg1", name: "Wireguard1", role: "tunnel" },
           { id: "wg0", name: "WireGuard Interface", role: "tunnel" },
         ],
       },
@@ -624,9 +624,9 @@ test.describe("Group bulk actions", () => {
         json: {
           interfaces: [
             { id: "nwg0", name: "vdsina", role: "tunnel" },
-            { id: "nwg1", ndmsName: "Wireguard1", role: "tunnel" },
-            { id: "nwg2", ndmsName: "Wireguard2", role: "tunnel" },
-            { id: "nwg3", ndmsName: "Wireguard3", role: "tunnel" },
+            { id: "nwg1", name: "Wireguard1", role: "tunnel" },
+            { id: "nwg2", name: "Wireguard2", role: "tunnel" },
+            { id: "nwg3", name: "Wireguard3", role: "tunnel" },
             { id: "wg0", name: "WireGuard Interface", role: "tunnel" },
           ],
         },

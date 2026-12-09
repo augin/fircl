@@ -18,12 +18,8 @@ typedef struct firc_ruleset firc_ruleset_t;
 
 /* Selector lookups; every function nullable. Called on the loop thread only. */
 typedef struct firc_ruleset_lookup {
-    firc_devsel_mark_fn policy_mark;
     firc_devsel_hosts_fn host_addrs;
-    firc_devsel_policy_hosts_fn policy_hosts;
-    firc_devsel_policy_nets_fn policy_nets;
     void *ud;
-    bool (*policies_read)(void *ud);
 } firc_ruleset_lookup_t;
 
 /* All pointers borrowed and must outlive every ruleset built with them; pool, lookup nullable. */

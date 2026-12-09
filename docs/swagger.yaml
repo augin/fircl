@@ -7,10 +7,6 @@ definitions:
     type: object
   types.Host:
     properties:
-      active:
-        description: 'The firmware sees the device now'
-        example: true
-        type: boolean
       intercepted:
         description: >-
           Port 53 interception reaches the device: false only when the
@@ -19,45 +15,23 @@ definitions:
         example: true
         type: boolean
       ip:
-        description: 'The device''s IPv4 address; an empty string if it has none'
+        description: 'The device''s IPv4 address (the lowest it holds); an empty string if it has none'
         example: 192.168.1.5
         type: string
       ip6:
+        description: 'The device''s IPv6 addresses; the key is absent when it has none'
         items:
           example: fd00::5
           type: string
         type: array
       mac:
-        description: 'MAC in lower case with colons -- exactly what goes into mac:<MAC>'
+        description: 'MAC in lower case with colons -- exactly what goes into mac:<MAC>; devices with no
+          MAC (no neighbour entry) are not listed'
         example: aa:bb:cc:dd:ee:ff
         type: string
-      name:
-        description: 'The firmware''s name, else the hostname, else an empty string'
-        example: TV
-        type: string
-      policy:
-        description: >-
-          The internal name of the device's policy: the one its firmware
-          entry names; empty when the entry sets the default policy;
-          otherwise its own, else the policy of the segment its address
-          falls in; empty if neither
-        example: Policy0
-        type: string
-      policyFromSegment:
-        description: >-
-          policy is the segment's, not the device's own: an address of the
-          device falls in a segment bound to a policy, and its entry follows
-          the segment's policy, or it has no entry and the firmware gives it
-          no policy or that segment's
-        example: false
-        type: boolean
-      registered:
-        description: 'The device is registered in the firmware'
-        example: true
-        type: boolean
       segment:
         description: >-
-          Kernel name of the router interface whose IPv4 subnet holds ip, the
+          Kernel name of the network interface whose IPv4 subnet holds ip, the
           LAN interfaces' subnets first; absent when none does or ip is empty
         example: br0
         type: string
@@ -68,23 +42,6 @@ definitions:
         items:
           $ref: '#/definitions/types.Host'
         type: array
-      peers:
-        description: >-
-          Single addresses (IPv4 /32 and IPv6 /128 allowed-ips) of WireGuard
-          peers that have a name on the router. Read at start and after a request to this route or
-          /system/policies, so a change shows with a later answer.
-        items:
-          $ref: '#/definitions/types.PeerName'
-        type: array
-    type: object
-  types.PeerName:
-    properties:
-      ip:
-        example: 10.9.0.2
-        type: string
-      name:
-        example: Phone
-        type: string
     type: object
   types.PoolRes:
     properties:
@@ -127,28 +84,6 @@ definitions:
         type: string
       entries:
         type: integer
-    type: object
-  types.Policy:
-    properties:
-      description:
-        description: 'The policy''s human name from the router''s interface; absent if the firmware does not give one'
-        example: Kids
-        type: string
-      devices:
-        description: 'How many devices (hotspot table hosts) are in this policy; a device may have several addresses and is counted once'
-        example: 2
-        type: integer
-      name:
-        description: 'The internal name -- the one the device selector understands'
-        example: Policy0
-        type: string
-    type: object
-  types.PoliciesRes:
-    properties:
-      policies:
-        items:
-          $ref: '#/definitions/types.Policy'
-        type: array
     type: object
   types.SettingsRes:
     properties:
@@ -312,7 +247,7 @@ definitions:
           target, or the release has no such package or more than one
         properties:
           name:
-            example: firc_0.2.0-1_entware_mipsel-3.4_kn.ipk
+            example: firc_0.2.0-1_amd64.deb
             type: string
           size:
             example: 829104
@@ -376,8 +311,8 @@ definitions:
             example: 1
             type: integer
           target:
-            description: 'The Entware target this build is for; empty for a build with none'
-            example: mipsel-3.4_kn
+            description: 'The Debian architecture this build is for; empty for a build with none'
+            example: amd64
             type: string
         type: object
       canInstall:
@@ -402,10 +337,10 @@ definitions:
       state:
         description: >-
           installing while an installer is alive, also one this daemon did not
-          start (the daemon that comes up during opkg's upgrade reports it);
+          start (the daemon that comes up during dpkg's upgrade reports it);
           failed when the last install's installer is gone and left no result;
-          idle once opkg has finished, whatever its exit -- then result says
-          how it ended
+          idle once the installer has finished, whatever its exit -- then
+          result says how it ended
         enum:
         - idle
         - checking
@@ -429,25 +364,25 @@ definitions:
         x-nullable: true
       result:
         description: >-
-          How opkg ended the last install, kept until the next install starts;
-          null when no install has finished
+          How the installer ended the last install, kept until the next install
+          starts; null when no install has finished
         properties:
           version:
             description: 'The tag that was installed'
             example: 0.3.0
             type: string
-          opkgExit:
-            description: 'opkg install exit status; 0 is installed'
+          installExit:
+            description: 'dpkg -i exit status; 0 is installed'
             example: 0
             type: integer
           finishedAt:
-            description: 'Unix time opkg ended, seconds'
+            description: 'Unix time the installer ended, seconds'
             example: 1791831900
             type: integer
           log:
             description: >-
-              The last lines opkg printed during that install, up to 4 KiB,
-              starting at a line; empty when it printed nothing
+              The last lines the installer printed during that install, up to
+              4 KiB, starting at a line; empty when it printed nothing
             example: "Installing firc (0.3.0-1) to root...\n"
             type: string
         type: object
@@ -468,7 +403,7 @@ definitions:
         example: 0.3.0
         type: string
       asset:
-        example: firc_0.3.0-1_entware_mipsel-3.4_kn.ipk
+        example: firc_0.3.0-1_amd64.deb
         type: string
       size:
         example: 829104
@@ -634,8 +569,7 @@ definitions:
           lacks the firc bit (`-m mark ! --mark 0x40000000/0x40000000`, which
           drops everything a subnet/subnet6 rule routed -- it marks the real
           address, and the first condition cannot see it). Not the group
-          field: its bits are taken by the Keenetic connection policy
-          (`0x0ffffaaa`) of every device in a policy. The first condition
+          field: its bits name the group''s mark and must stay comparable. The first condition
           rests on the address, not on a mark someone further down the chain
           could rewrite; the second is needed because a subnet route never
           reaches the pool.
@@ -1253,7 +1187,7 @@ definitions:
         type: integer
     type: object
   types.DeviceSelector:
-    description: 'Which client devices the group rewrites answers for -- for its manual rules and its list alike. An entry is an address, a CIDR prefix, policy:<Keenetic policy name> or mac:<device MAC> (the hotspot table host with that MAC, any of its addresses; : and - are accepted, any case; stored and returned lower-case with :). An address means the device the router knows behind it (all its addresses, up to 63 others). A MAC not in the table matches nobody -- in deny too. deny is checked before allow; an empty allow means every device. A bad entry is 400 with field devices.allow or devices.deny and group.'
+    description: 'Which client devices the group rewrites answers for -- for its manual rules and its list alike. An entry is an address, a CIDR prefix or mac:<device MAC> (the system neighbour-table device with that MAC, any of its addresses; : and - are accepted, any case; stored and returned lower-case with :). An address means the device the system knows behind it (all its addresses, up to 63 others). A MAC not in the neighbour table matches nobody -- in deny too. deny is checked before allow; an empty allow means every device. A bad entry is 400 with field devices.allow or devices.deny and group.'
     properties:
       allow:
         items:
@@ -1286,15 +1220,11 @@ definitions:
         example: nwg0
         type: string
       name:
-        description: 'Description: the tunnel description for a tunvless device, else the Keenetic interface description; absent when none'
+        description: 'The interface''s alias (ip link set ... alias ...), else the tunnel description for a tunvless device; absent when none'
         example: PRAW-1
         type: string
-      ndmsName:
-        description: 'Keenetic interface-name (e.g. Wireguard2); absent when unknown or equal to id'
-        example: Wireguard2
-        type: string
       role:
-        description: 'tunnel (a tunvless device, or point-to-point and not external), wan (external by its Keenetic role), lan (a br<N> segment) or other; absent on blackhole, block and dns'
+        description: 'tunnel (a tunvless device, or point-to-point), wan (carries a default route), lan (a br<N> segment) or other; absent on blackhole, block and dns'
         enum:
         - tunnel
         - wan
@@ -1303,29 +1233,11 @@ definitions:
         example: tunnel
         type: string
     type: object
-  types.InterfaceResolvers:
-    properties:
-      interface:
-        description: 'Interface name in the kernel'
-        example: nwg0
-        type: string
-      servers:
-        items:
-          type: string
-        type: array
-    type: object
   types.InterfacesRes:
     properties:
       interfaces:
         items:
           $ref: '#/definitions/types.InterfaceRes'
-        type: array
-    type: object
-  types.ResolversRes:
-    properties:
-      resolvers:
-        items:
-          $ref: '#/definitions/types.InterfaceResolvers'
         type: array
     type: object
   types.AutolistProbeReq:
@@ -2047,9 +1959,7 @@ definitions:
         example: v
         type: string
       device:
-        description: 'tunvless<N> with N 0..99, or opkgtun<N> with N 0..16 (the router''s limit for OpkgTun); N
-          unique across both prefixes. An opkgtun<N> tunnel runs on the router''s own OpkgTun<N> interface, which
-          firc creates, keeps and removes, saving the router''s configuration each time'
+        description: 'tunvless<N> with N 0..99, unique across tunnels'
         example: tunvless0
         type: string
       enable:
@@ -2086,16 +1996,6 @@ definitions:
         items:
           type: string
         type: array
-      routerPolicies:
-        description: 'opkgtun<N> only (refused with 400 otherwise): firc gives OpkgTun<N> ip global (auto, the lowest
-          priority; a priority set in the router is kept, and one that makes it the main route turns this off). Once
-          the tunnel has been enabled and up for 5 seconds it also gets a default route through it, so the router''s
-          own policies can use it. A route that has stood 5 seconds with no main default through the tunnel stays
-          while the link is down; a newer one is taken back. Which policies do is set in the router; turning this off,
-          deleting the tunnel or changing its device drops OpkgTun<N> from them. Not part of what tunvless runs with,
-          so a flip restarts nothing. Default false'
-        example: false
-        type: boolean
       silence:
         description: 'Seconds of silence before a node is checked, 0..3600'
         example: 20
@@ -2301,7 +2201,7 @@ definitions:
         example: 12
         type: integer
       enable:
-        description: 'The tunnel is switched on; a switch of its OpkgTun made in the router changes it'
+        description: 'The tunnel is switched on'
         example: true
         type: boolean
       fallback:
@@ -2335,8 +2235,6 @@ definitions:
         items:
           $ref: '#/definitions/types.TunnelNodeState'
         type: array
-      router:
-        $ref: '#/definitions/types.TunnelRouter'
       rxBps:
         description: 'Bytes per second received on the device since the previous poll'
         example: 0
@@ -2346,8 +2244,7 @@ definitions:
         example: 1791300000
         type: integer
       status:
-        description: 'waiting: no nodes yet; uplink_down: its uplink could not be set up; router: its OpkgTun record
-          is not ready'
+        description: 'waiting: no nodes yet; uplink_down: its uplink could not be set up'
         enum:
         - "off"
         - starting
@@ -2357,7 +2254,6 @@ definitions:
         - bad_config
         - waiting
         - uplink_down
-        - router
         example: up
         type: string
       subscriptions:
@@ -2390,59 +2286,8 @@ definitions:
         example: true
         type: boolean
       why:
-        description: 'starting or router only: what the tunnel waits for (waiting for the router; waiting for
-          OpkgTun<N> to be removed, with NDM''s error while the removal fails; NDM''s error for a failed record).
-          Empty otherwise'
+        description: 'starting only: what the tunnel waits for. Empty otherwise'
         example: ""
-        type: string
-    type: object
-  types.TunnelRouter:
-    description: 'Present only for an opkgtun<N> device: the router''s OpkgTun<N> record that firc keeps for it,
-      for a disabled tunnel too. firc saves the router''s configuration after it creates, changes or removes a
-      record, and that save also keeps any change made in the router and not yet saved there'
-    properties:
-      error:
-        description: 'NDM''s refusal or why the record could not be kept; empty while there is none'
-        example: ""
-        type: string
-      name:
-        example: OpkgTun2
-        type: string
-      policies:
-        $ref: '#/definitions/types.TunnelRouterPolicies'
-      saved:
-        description: 'Nothing firc wrote to this record waits for a router save. True also when firc has written
-          nothing: the record does not exist, or the router was never reached'
-        example: true
-        type: boolean
-      state:
-        description: 'pending: being created or checked; ready: in place; failed: refused or unreachable, retried;
-          foreign: the name or the device belongs to something else'
-        enum:
-        - pending
-        - ready
-        - failed
-        - foreign
-        example: ready
-        type: string
-    type: object
-  types.TunnelRouterPolicies:
-    description: 'The tunnel''s routerPolicies as the router has them; a failure here never holds or stops the
-      tunnel, except that a default route firc cannot take back out of main stops it until it can'
-    properties:
-      error:
-        description: 'Why router policies are not as asked; empty while there is none'
-        example: ""
-        type: string
-      state:
-        description: 'off: no ip global and no default route of firc''s; on: ip global set, and the default route
-          as routerPolicies says; failed: retried, except after the router made the tunnel its main default three
-          times in 10 minutes, which waits for an edit of the tunnel'
-        enum:
-        - "off"
-        - "on"
-        - failed
-        example: "on"
         type: string
     type: object
   types.TunnelStatesRes:
@@ -3816,8 +3661,8 @@ paths:
       - application/json
       description: >-
         Downloads the package of the release the last check offered, checks
-        its size and SHA-256 against the release, and hands it to opkg
-        install, which stops this daemon and starts the new one. Answers 202
+        its size and SHA-256 against the release, and hands it to dpkg -i,
+        which stops this daemon and starts the new one. Answers 202
         at once; GET /system/update follows it through downloading,
         verifying and installing to result. Only the version is read from the
         request: the URL, the digest and the file name are the check's.
@@ -3868,58 +3713,6 @@ paths:
       summary: 'Install a newer release'
       tags:
       - config
-  /api/v1/system/hooks/iflayer:
-    post:
-      consumes:
-      - application/json
-      description: 'An NDM iflayerchanged.d event: the interface''s next regular check comes forward, at most once per check interval. The event never decides the interface''s state.'
-      parameters:
-      - description: 'Request body'
-        in: body
-        name: json
-        required: true
-        schema:
-          $ref: '#/definitions/types.IfLayerHookReq'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/types.ErrorRes'
-      summary: 'iflayerchanged.d event hook'
-      tags:
-      - hooks
-  /api/v1/system/hooks/netfilterd:
-    post:
-      consumes:
-      - application/json
-      description: 'Emulates the netfilter.d event hook'
-      parameters:
-      - description: 'Request body'
-        in: body
-        name: json
-        required: true
-        schema:
-          $ref: '#/definitions/types.NetfilterDHookReq'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/types.ErrorRes'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/types.ErrorRes'
-      summary: 'netfilter.d event hook'
-      tags:
-      - hooks
   /api/v1/system/hosts:
     get:
       description: >-
@@ -3961,41 +3754,6 @@ paths:
           schema:
             $ref: '#/definitions/types.PoolRes'
       summary: 'Address pool usage'
-      tags:
-      - system
-  /api/v1/system/policies:
-    get:
-      description: >-
-        The policies this router has -- so the device selector offers a choice
-        instead of taking `policy:<name>` blind: a name the firmware does not
-        have matches nobody. A policy without devices is listed too. An empty
-        list is an answer, not an error: the router may have no policies, and
-        before the first firmware read the list is empty.
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/types.PoliciesRes'
-      summary: 'Router policies'
-      tags:
-      - system
-  /api/v1/system/resolvers:
-    get:
-      description: >-
-        The DNS servers the firmware bound to interfaces (`ip name-server ...
-        on <interface>`), by kernel interface name -- hints for a group's own
-        DNS. An empty list is an answer: before the first firmware read it is
-        empty, and interfaces may have no DNS of their own.
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/types.ResolversRes'
-      summary: 'Interface DNS from the firmware'
       tags:
       - system
   /api/v1/system/netfilter:
@@ -4396,7 +4154,7 @@ paths:
       - system
   /api/v1/system/interfaces:
     get:
-      description: 'Returns blackhole, block and dns, then the router''s interfaces but lo, ezcfg0 and the Wi-Fi radios ra<N>/rai<N> and their sub-interfaces; on Keenetic only tunnels and interfaces NDMS knows (all of the rest when NDMS gives no data)'
+      description: 'Returns blackhole, block and dns, then the system''s interfaces but lo. name is the interface alias (ip link set ... alias ...) when it has one. role is tunnel (a tunvless device or point-to-point), wan (carries a default route), lan (a br<N> segment) or other; the synthetic entries carry no role'
       produces:
       - application/json
       responses:

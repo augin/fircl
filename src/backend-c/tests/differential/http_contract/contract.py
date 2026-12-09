@@ -169,7 +169,7 @@ def run_tunnel_sequence(t, conn):
     with_opkg = json.loads(json.dumps(tunnels))
     with_opkg["tunnels"].append({"id": "t3", "device": "opkgtun2", "enable": False,
                                  "sources": [{"id": "0000000d", "kind": "link", "link": TUN_LINK}]})
-    t.step("PUT", "/api/v1/tunnels", json.dumps(with_opkg))
+    t.step("PUT", "/api/v1/tunnels", json.dumps(with_opkg))  # an opkgtun device is refused: tunvless<N> only
     t.step("GET", "/api/v1/tunnels")
     t.step("GET", "/api/v1/tunnels/state")
     draft = dict(tunnels["tunnels"][0], filter="^(NL|DE)-", exclude=[], order=["0000000b:DE-1"])
@@ -210,12 +210,12 @@ _ROLES = {"tunnel", "wan", "lan", "other"}
 
 
 def _host_interface_ok(item):
-    """A host interface: an id, a known role, and nothing but optional string names."""
-    if not isinstance(item, dict) or not set(item) <= {"id", "name", "ndmsName", "role"}:
+    """A host interface: an id, a known role, and nothing but an optional alias."""
+    if not isinstance(item, dict) or not set(item) <= {"id", "name", "role"}:
         return False
     if not isinstance(item.get("id"), str) or item.get("role") not in _ROLES:
         return False
-    return all(isinstance(item[k], str) and item[k] for k in ("name", "ndmsName") if k in item)
+    return all(isinstance(item[k], str) and item[k] for k in ("name",) if k in item)
 
 
 def _normalize_host_interfaces(obj):
@@ -424,7 +424,6 @@ def run_api_sequence(conn, out):
     t.step("PUT", "/api/v1/groups", "{}")
 
     t.step("GET", "/api/v1/system/interfaces", normalize=_normalize_host_interfaces)
-    t.step("POST", "/api/v1/system/hooks/netfilterd", json.dumps({"type": "iptables", "table": "nat"}))
     t.step("POST", "/api/v1/system/config/save")
     t.step("GET", "/api/v1/system/update")
     t.step("POST", "/api/v1/system/update/install", json.dumps({"version": "9.9.9"}))

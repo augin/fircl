@@ -31,7 +31,7 @@ typedef struct firc_ruleset_snapshot {
 /* The first group, in snapshot order, whose rules match name and whose selector admits client (NULL: any);
  * *first (nullable) gets the first group whose rules match, admitting or not. */
 const firc_group_snapshot_t *firc_ruleset_snapshot_owner(const firc_ruleset_snapshot_t *snap, const char *name,
-                                                         const firc_ip_t *client, firc_devsel_policy_fn policy,
+                                                         const firc_ip_t *client,
                                                          firc_devsel_device_fn device, void *ud,
                                                          const firc_group_snapshot_t **first);
 

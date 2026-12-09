@@ -26,14 +26,12 @@
 #include "firc/subnet.h"
 #include "firc/pool_reject.h"
 #include "firc/purge.h"
-#include "firc/rci_token.h"
 #include "firc/resolve_check.h"
 #include "firc/devices.h"
-#include "firc/keenetic_policy.h"
 #include "firc/inbound_check.h"
-#include "firc/keenetic_rci.h"
-#include "firc/keenetic_resolvers.h"
 #include "firc/resolveroute.h"
+#include "firc/ifmeta.h"
+#include "firc/neighdev.h"
 #include "firc/router_id.h"
 #include "firc/dnspipeline.h"
 #include "firc/dnsproxy.h"
@@ -49,12 +47,14 @@
 #include "firc/loop.h"
 #include "firc/netfilter_cleaner.h"
 #include "firc/netlink_watcher.h"
-#include "firc/opkgtun.h"
 #include "firc/settings.h"
 #include "firc/speedtest.h"
 
 /* Folds a reconnect's burst into one pass; short enough that a gateway change lands before a held answer expires. */
 #define FIRC_IFACE_REFRESH_DELAY_MS 200
+
+/* The neighbour table is the device table: mac: selectors read it. */
+#define FIRC_NEIGHDEV_REFRESH_MS 15000
 #include "firc/paths.h"
 #include "firc/port_remap.h"
 #include "firc/rtnl.h"
@@ -90,8 +90,7 @@ struct daemon {
     firc_doh_t *doh;
     firc_logrep_t pool_said;
     firc_dns_pipeline_t *pipeline;
-    firc_kn_policies_t *policies;
-    firc_kn_resolvers_t *resolvers;
+    firc_neighdev_t *neighdev;
     firc_resolve_router_t *router;
     unsigned sweep_ticks;
     bool pool_file_ok;
@@ -113,17 +112,14 @@ struct daemon {
     size_t n_refresh_ifaces;
     bool refresh_all;
     int refresh_timer;
+    int neigh_timer;
     int dns_retry_timer;
     firc_port_remap_t *port_remap;
     firc_app_t *app;
     firc_tunrun_t *tunrun;
-    firc_opkgtun_t *opkg;
-    firc_opkgtun_rci_t opkg_rci;
     firc_tunsubs_t *tunsubs;
     firc_update_t *update;
     int update_timer;
-    firc_router_id_retry_t *rid_retry;
-    int rid_timer;
     int cf_timer;
     firc_ifcheck_t *ifcheck;
     firc_ifwatch_t *ifwatch;
@@ -316,17 +312,8 @@ static void daemon_teardown(struct daemon *d)
     firc_tunnels_api_close(d->tunnels_ctx);
     firc_app_set_tunnel_down(d->app, NULL, NULL);
     if (d->tunrun != NULL) { firc_tunrun_set_subs(d->tunrun, NULL); }
-    if (d->rid_timer != 0 && d->loop != NULL) {
-        (void)firc_loop_del_timer(d->loop, d->rid_timer);
-        d->rid_timer = 0;
-    }
-    firc_router_id_retry_stop(d->rid_retry);
-    d->rid_retry = NULL;
     firc_tunsubs_free(d->tunsubs);
     d->tunsubs = NULL;
-    if (d->tunrun != NULL) { firc_tunrun_set_router(d->tunrun, NULL); }
-    firc_opkgtun_stop(d->opkg);
-    d->opkg = NULL;
     firc_tunrun_stop(d->tunrun, 5000);
     firc_tunrun_free(d->tunrun);
     d->tunrun = NULL;
@@ -394,10 +381,12 @@ static void daemon_teardown(struct daemon *d)
     d->router = NULL;
     firc_dns_pipeline_destroy(d->pipeline);
     d->pipeline = NULL;
-    firc_kn_policies_stop(d->policies);
-    d->policies = NULL;
-    firc_kn_resolvers_stop(d->resolvers);
-    d->resolvers = NULL;
+    if (d->neigh_timer != 0 && d->loop != NULL) {
+        (void)firc_loop_del_timer(d->loop, d->neigh_timer);
+        d->neigh_timer = 0;
+    }
+    firc_neighdev_free(d->neighdev);
+    d->neighdev = NULL;
     firc_ipt_free(d->ipt4);
     d->ipt4 = NULL;
     firc_ipt_free(d->ipt6);
@@ -410,27 +399,6 @@ static void daemon_teardown(struct daemon *d)
     firc_instance_unlock(d->lock_fd);
     d->lock_fd = -1;
 }
-
-#ifndef FIRC_ENTWARE_KN
-/* Non-_kn builds cannot expand policy names: such entries match nobody, and the operator is told. */
-static void warn_policy_entries_of(const char *kind, const char *name, const firc_devsel_spec_t *ds)
-{
-    for (size_t k = 0; k < ds->n_allow + ds->n_deny; k++) {
-        const char *e = k < ds->n_allow ? ds->allow[k] : ds->deny[k - ds->n_allow];
-        if (strncmp(e, FIRC_DEVSEL_POLICY_PREFIX, strlen(FIRC_DEVSEL_POLICY_PREFIX)) == 0) {
-            FIRC_WARN("%s %s names %s: this build has no Keenetic policy resolver, it matches no device",
-                      kind, name ? name : "?", e);
-        }
-    }
-}
-
-static void warn_policy_entries(const firc_config_t *cfg)
-{
-    for (size_t i = 0; i < cfg->n_groups; i++) {
-        warn_policy_entries_of("group", cfg->groups[i]->name, &cfg->groups[i]->devices);
-    }
-}
-#endif
 
 /* Settings first, groups second: groups.yaml, read last, decides the final group set. */
 /* A loader refusal says only FIRC_ERR_INVAL: re-run the config check to name the field. */
@@ -523,9 +491,6 @@ static void reload_config(struct daemon *d)
     if (reload_cfg.groups_present) {
         firc_group_t **groups = reload_cfg.groups;
         size_t n_groups = reload_cfg.n_groups;
-#ifndef FIRC_ENTWARE_KN
-        warn_policy_entries(&reload_cfg);
-#endif
         reload_cfg.groups = NULL;
         reload_cfg.n_groups = 0;
         firc_err_t gerr = firc_app_reload_groups(d->app, groups, n_groups);
@@ -538,71 +503,16 @@ static void reload_config(struct daemon *d)
 
 static void apply_identity(firc_tunsubs_t *subs, const firc_router_id_t *id)
 {
-    firc_kn_token_set_release(id->release);
     firc_subhdr_set_t defaults;
     firc_subhdr_defaults(id->hwid, id->release, id->model, &defaults);
     firc_tunsubs_set_defaults(subs, &defaults);
 }
 
-#ifdef FIRC_ENTWARE_KN
-static firc_err_t rci_identity_get(void *ud, const char *path, char **body)
-{
-    (void)ud;
-    long timeout_s = strcmp(path, "/rci/show/defaults") == 0 ? FIRC_KN_RCI_SERIAL_TIMEOUT_SECONDS
-                                                              : FIRC_KN_RCI_TIMEOUT_SECONDS;
-    return firc_kn_rci_get_timeout(FIRC_KN_RCI_BASE_URL, path, timeout_s, NULL, body);
-}
-
-static firc_err_t revoke_rci_token(void *ud)
-{
-    (void)ud;
-    char *body = NULL;
-    char release[64] = "";
-    if (firc_kn_rci_get(FIRC_KN_RCI_BASE_URL, "/rci/show/version", &body) == FIRC_OK) {
-        cJSON *v = cJSON_Parse(body);
-        const cJSON *r = cJSON_GetObjectItemCaseSensitive(v, "release");
-        if (cJSON_IsString(r)) { snprintf(release, sizeof release, "%s", r->valuestring); }
-        cJSON_Delete(v);
-    }
-    free(body);
-    firc_err_t err = firc_kn_token_revoke(FIRC_RCI_TOKEN_PATH, FIRC_NDMC_BIN, release);
-    if (err != FIRC_OK) {
-        FIRC_WARN("purge: firc's RCI token may be left on the router (%s); a new install deletes it",
-                  firc_err_str(err));
-    }
-    return err;
-}
-
-static void on_identity_tick(firc_loop_t *loop, void *ud)
-{
-    struct daemon *d = ud;
-    firc_router_id_t id;
-    if (firc_router_id_next(&d->rid_retry, firc_hwid_path(), &id)) {
-        apply_identity(d->tunsubs, &id);
-    }
-    if (d->rid_retry == NULL) {
-        (void)firc_loop_del_timer(loop, d->rid_timer);
-        d->rid_timer = 0;
-    }
-}
-#endif
 
 static void subscription_defaults(struct daemon *d)
 {
     firc_router_id_t id;
-#ifdef FIRC_ENTWARE_KN
-    d->rid_retry = firc_router_id_begin(rci_identity_get, NULL, 30, 2000, firc_hwid_path(), &id);
-    if (d->rid_retry != NULL) {
-        FIRC_INFO("router id: asking RCI in the background; subscriptions go without X-HWID until an id exists");
-        if (firc_loop_add_timer(d->loop, 1000, 1000, on_identity_tick, d, &d->rid_timer) != FIRC_OK) {
-            firc_router_id_retry_stop(d->rid_retry);
-            d->rid_retry = NULL;
-            firc_router_id_settle(&id, firc_hwid_path(), true);
-        }
-    }
-#else
-    (void)firc_router_id_begin(NULL, NULL, 0, 0, firc_hwid_path(), &id);
-#endif
+    firc_router_id_local(&id, firc_hwid_path());
     apply_identity(d->tunsubs, &id);
 }
 
@@ -618,34 +528,6 @@ static bool load_tunnels(firc_tunnels_t *out, const char *keeping)
         FIRC_ERROR("%s: %s; %s", path, firc_err_str(err), keeping);
     }
     return false;
-}
-
-static void opkg_want(const firc_opkgtun_want_t *w, size_t n, void *ud)
-{
-    firc_opkgtun_want(((struct daemon *)ud)->opkg, w, n);
-}
-
-static size_t opkg_seen(firc_opkgtun_seen_t *out, size_t cap, uint32_t *swept, void *ud)
-{
-    struct daemon *d = ud;
-    size_t n = firc_opkgtun_seen(d->opkg, out, cap);
-    *swept = firc_opkgtun_swept(d->opkg);
-    return n;
-}
-
-static void opkg_sweep(void *ud)
-{
-    firc_opkgtun_sweep_now(((struct daemon *)ud)->opkg);
-}
-
-static void opkg_trip(const char *name, void *ud)
-{
-    firc_opkgtun_trip(((struct daemon *)ud)->opkg, name);
-}
-
-static void opkg_pass(void *ud)
-{
-    (void)firc_app_force_commit_iptables(((struct daemon *)ud)->app);
 }
 
 static void reload_tunnels(struct daemon *d)
@@ -810,12 +692,18 @@ static void on_dnsstat_sweep(firc_loop_t *loop, void *ud)
     if (d->system_ctx != NULL) { firc_dnsstat_sweep(d->system_ctx->dnsstat, mono_s()); }
 }
 
-static void on_iface_event(void *ud, const char *iface)
+static void neighdev_moved(struct daemon *d)
 {
+    if (d->app != NULL) { firc_app_devices_changed(d->app); }
+}
+
+static void on_neighdev_tick(firc_loop_t *loop, void *ud)
+{
+    (void)loop;
     struct daemon *d = ud;
-    if (firc_speedtest_dev(iface)) { return; }
-    if (d->ifwatch != NULL) { firc_ifwatch_nudge(d->ifwatch, iface); }
-    firc_tunrun_net_event(d->tunrun, iface);
+    bool moved = false;
+    if (firc_neighdev_refresh(d->neighdev, d->rtnl, &moved) != FIRC_OK) { return; }
+    if (moved) { neighdev_moved(d); }
 }
 
 static void resync(struct daemon *d, const char *iface_name)
@@ -859,6 +747,9 @@ static void on_refresh_due(firc_loop_t *loop, void *ud)
     firc_tunrun_refresh_inbounds(d->tunrun);
     /* After every interface: a retry's own republish may predate a later interface's refresh. */
     firc_app_republish_resolve_routes(d->app);
+    /* Interface changes move neighbours around: re-read the device table now, not at the next tick. */
+    bool moved = false;
+    if (firc_neighdev_refresh(d->neighdev, d->rtnl, &moved) == FIRC_OK && moved) { neighdev_moved(d); }
 }
 
 static void schedule_refresh(struct daemon *d, const char *iface_name)
@@ -905,42 +796,6 @@ static void on_watcher_lost(void *ud)
     schedule_refresh(d, NULL);
 }
 
-#ifdef FIRC_ENTWARE_KN
-static void resolvers_changed_on_loop(firc_loop_t *loop, void *ud)
-{
-    (void)loop;
-    struct daemon *d = ud;
-    if (d->app != NULL) { firc_app_republish_resolve_routes(d->app); }
-}
-
-static void on_resolvers_changed(void *ud)
-{
-    struct daemon *d = ud;
-    if (firc_loop_post(d->loop, resolvers_changed_on_loop, d) != FIRC_OK) {
-        FIRC_WARN("keenetic resolvers: the change could not be handed to the loop; the next one will be");
-    }
-}
-
-/* Refresher's thread: only a post; the loop renders from the map itself. */
-static void policies_changed_on_loop(firc_loop_t *loop, void *ud)
-{
-    (void)loop;
-    struct daemon *d = ud;
-    if (d->app != NULL) { firc_app_devices_changed(d->app); }
-}
-
-/* A failed post is reported; the refresher announces again at its next round. */
-static bool on_policies_changed(void *ud)
-{
-    struct daemon *d = ud;
-    if (firc_loop_post(d->loop, policies_changed_on_loop, d) != FIRC_OK) {
-        FIRC_WARN("keenetic policies: the changed host table could not be handed to the loop; the next refresh "
-                  "tries again");
-        return false;
-    }
-    return true;
-}
-#endif
 
 static void on_link_up(const char *iface_name, bool up, void *ud)
 {
@@ -1105,9 +960,6 @@ int main(int argc, char **argv)
 
     /* libcurl: call once, before any thread performs a transfer. */
     firc_sub_fetch_global_init();
-#ifdef FIRC_ENTWARE_KN
-    firc_kn_token_setup(FIRC_RCI_TOKEN_PATH, FIRC_NDMC_BIN);
-#endif
 
     firc_config_t cfg;
     if (firc_config_init_defaults(&cfg) != FIRC_OK) {
@@ -1179,13 +1031,7 @@ int main(int argc, char **argv)
     }
     if (purge) {
         const firc_purge_lock_t lock = {firc_instance_lock, FIRC_INSTANCE_LOCK_PATH};
-#ifdef FIRC_ENTWARE_KN
-        firc_opkgtun_io_t io;
-        firc_opkgtun_rci_io(&d.opkg_rci, FIRC_KN_RCI_BASE_URL, FIRC_OPKGTUN_INTENT_PATH, &io);
-        int held = firc_purge_begin(&lock, &io, revoke_rci_token, NULL, &d.lock_fd);
-#else
-        int held = firc_purge_begin(&lock, NULL, NULL, NULL, &d.lock_fd);
-#endif
+        int held = firc_purge_begin(&lock, &d.lock_fd);
         if (held != 0) {
             firc_config_clear(&cfg);
             return 1;
@@ -1414,28 +1260,19 @@ int main(int argc, char **argv)
         return 1;
     }
 
-#ifdef FIRC_ENTWARE_KN
-    d.policies = firc_kn_policies_start_notify(FIRC_KN_RCI_BASE_URL, FIRC_KN_POLICY_REFRESH_SECS,
-                                               on_policies_changed, &d);
-    if (d.policies == NULL) {
-        FIRC_ERROR("failed to start the Keenetic policy resolver");
+    d.neighdev = firc_neighdev_new();
+    if (d.neighdev == NULL) {
+        FIRC_ERROR("failed to create the device table");
         daemon_teardown(&d);
         firc_config_clear(&cfg);
         return 1;
     }
-    firc_dns_pipeline_set_policy_resolver(d.pipeline, firc_kn_policies_resolve, firc_kn_policies_device,
-                                          d.policies);
-
-    /* A failed start is not fatal: groups without resolve.server use the common upstream. */
-    d.resolvers = firc_kn_resolvers_start(FIRC_KN_RCI_BASE_URL, FIRC_KN_POLICY_REFRESH_SECS,
-                                          on_resolvers_changed, &d);
-    if (d.resolvers == NULL) {
-        FIRC_WARN("keenetic resolvers: could not start the refresher; groups without resolve.server "
-                  "use the common upstream");
+    (void)firc_neighdev_refresh(d.neighdev, d.rtnl, NULL);
+    firc_dns_pipeline_set_device_resolver(d.pipeline, firc_neighdev_device, d.neighdev);
+    if (firc_loop_add_timer(d.loop, FIRC_NEIGHDEV_REFRESH_MS, FIRC_NEIGHDEV_REFRESH_MS, on_neighdev_tick, &d,
+                            &d.neigh_timer) != FIRC_OK) {
+        FIRC_WARN("device table: no periodic refresh; mac: selectors see it as it was at the start");
     }
-#else
-    warn_policy_entries(&cfg);
-#endif
     /* From here every matched answer is rewritten. */
     firc_dns_pipeline_set_pool(d.pipeline, d.pool, (uint32_t)pool_cfg.clamp_secs);
     firc_dns_pipeline_set_unmatched_ttl(
@@ -1514,12 +1351,6 @@ int main(int argc, char **argv)
     }
     firc_dns_pipeline_set_v6_fn(d.pipeline, firc_resolve_router_carries_v6, d.router);
     firc_dns_pipeline_set_cross_fn(d.pipeline, firc_resolve_router_cross_v6, d.router);
-#ifdef FIRC_ENTWARE_KN
-    /* Wait (3 s bound) for the first hotspot read: a policy host asking earlier would stay unrouted. */
-    if (firc_config_selects_devices(&cfg) && !firc_kn_policies_wait_first(d.policies, 3000)) {
-        FIRC_WARN("keenetic policies: no hotspot table yet, devices are their addresses until it arrives");
-    }
-#endif
     err = firc_dnsproxy_start(d.proxy);
     bool dns_down = false;
     if (err != FIRC_OK) {
@@ -1586,7 +1417,6 @@ int main(int argc, char **argv)
         .proxy = d.proxy,
         .doh = d.doh,
         .router = d.router,
-        .resolvers = d.resolvers,
         .start_idx = cfg.app.netfilter.start_mark_table_index,
         /* The one file the app writes on its own: the automatic list's rule changes, over the last saved groups. */
         .config_path = d.config_path,
@@ -1600,15 +1430,10 @@ int main(int argc, char **argv)
         firc_config_clear(&cfg);
         return 1;
     }
-#ifdef FIRC_ENTWARE_KN
-    /* The capture must judge selectors with the DNS pipeline's resolvers or it reports the wrong clients. */
-    firc_app_set_policy_resolver(d.app, firc_kn_policies_resolve, firc_kn_policies_device,
-                                 d.policies);
+    /* The capture must judge selectors with the same device table as DNS, or it reports the wrong clients. */
+    firc_app_set_device_resolver(d.app, firc_neighdev_device, d.neighdev);
     /* Before the groups start: a deny rendered without the device lookup writes nothing while DNS refuses. */
-    firc_app_set_device_lookup(d.app, firc_kn_policies_mark, firc_kn_policies_hosts_in, firc_kn_policies_policy_hosts,
-                               firc_kn_policies_policy_nets, d.policies);
-    firc_app_set_policies_read(d.app, firc_kn_policies_read);
-#endif
+    firc_app_set_device_lookup(d.app, firc_neighdev_hosts_in, d.neighdev);
     firc_app_set_dns_down(d.app, dns_down);
     if (firc_loop_add_timer(d.loop, FIRC_CF_TICK_MS, FIRC_CF_TICK_MS, on_cf_tick, &d, &d.cf_timer) != FIRC_OK) {
         FIRC_ERROR("failed to schedule the Cloudflare target check");
@@ -1672,16 +1497,6 @@ int main(int argc, char **argv)
                                                       firc_ipt_has(d.ipt4, "addrtype"));
         const firc_app_ktcp_sink_t sink = {ktcp_pushed, ktcp_close, d.tunrun};
         firc_app_set_ktcp_sink(d.app, &sink);
-        firc_opkgtun_io_t io;
-        firc_opkgtun_rci_io(&d.opkg_rci, FIRC_KN_RCI_BASE_URL, FIRC_OPKGTUN_INTENT_PATH, &io);
-        d.opkg = firc_opkgtun_start(&io);
-        if (d.opkg == NULL) {
-            FIRC_ERROR("tunnels: the router's OpkgTun records cannot be kept; opkgtun tunnels will not start");
-        } else {
-            const firc_tunrun_router_t router = {opkg_want, opkg_seen, opkg_sweep, opkg_pass,
-                                                 firc_opkgtun_fd(d.opkg), &d, opkg_trip};
-            firc_tunrun_set_router(d.tunrun, &router);
-        }
         firc_tunrun_set_check_url(d.tunrun, running->check.url);
         (void)firc_tunrun_start(d.tunrun, tunnels_ok ? &tunnels : NULL);
         firc_tunnels_free(&tunnels);
@@ -1735,13 +1550,8 @@ int main(int argc, char **argv)
         .config_version = FIRC_VERSION,
         .tunnels = firc_tunrun_config(d.tunrun),
         .dnsproxy = d.proxy,
-        .iface_event = on_iface_event,
-        .iface_event_ud = &d,
+        .neighdev = d.neighdev,
     };
-#ifdef FIRC_ENTWARE_KN
-    system_ctx.policies = d.policies;
-    system_ctx.resolvers = d.resolvers;
-#endif
     d.groups_ctx = &groups_ctx;
     d.system_ctx = &system_ctx;
     system_ctx.pool = d.pool;
@@ -1775,7 +1585,7 @@ int main(int argc, char **argv)
         .revision = FIRC_REVISION,
         .target = FIRC_TARGET,
         .sh = FIRC_SH_BIN,
-        .opkg = FIRC_OPKG_BIN,
+        .installer = FIRC_INSTALLER_BIN,
         .checked = firc_update_api_checked,
         .ud = &update_ctx,
     };

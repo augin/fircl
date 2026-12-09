@@ -96,6 +96,13 @@ firc_err_t firc_rtnl_main_routed_defaults(firc_rtnl_t *r, int *oifs, size_t cap,
 /* Whether the interface carries IPv6: a usable global-scope address on it, or a v6 default through it. */
 firc_err_t firc_rtnl_iface_carries_v6(firc_rtnl_t *r, int ifindex, bool *carries);
 
+/* One neighbour per call: its address and link-layer address; only entries the kernel resolved (an lladdr of
+ * nonzero length) are reported. */
+typedef void (*firc_rtnl_neigh_fn)(void *ud, int family, const uint8_t *addr, size_t addr_len,
+                                   const uint8_t *mac, size_t mac_len);
+/* Dumps the neighbour table of family (AF_INET, AF_INET6 or AF_UNSPEC for both). */
+firc_err_t firc_rtnl_neigh_dump(firc_rtnl_t *r, int family, firc_rtnl_neigh_fn fn, void *ud);
+
 /* Lowest unused mark/table index from start_idx; tables 0/253/254/255 count as used. */
 #define FIRC_RTNL_TABLE_END 0x7ffffffeu
 firc_err_t firc_rtnl_alloc_mark_table(firc_rtnl_t *r, uint32_t start_idx, uint32_t *out_idx);

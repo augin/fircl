@@ -13,7 +13,6 @@ const { defaultGroup } = await import("../../src/utils/defaults");
 type Item = {
   id: string;
   name?: string;
-  ndmsName?: string;
   role?: "tunnel" | "wan" | "lan" | "other";
 };
 
@@ -23,8 +22,8 @@ const LIST: Item[] = [
   { id: "eth2.1", role: "other" },
   { id: "br0", name: "Home network", role: "lan" },
   { id: "nwg0", name: "WARP", role: "tunnel" },
-  { id: "ppp0", name: "Broadband", ndmsName: "PPPoE0", role: "wan" },
-  { id: "nwg2", ndmsName: "Wireguard2", role: "tunnel" },
+  { id: "ppp0", name: "Broadband", role: "wan" },
+  { id: "nwg2", role: "tunnel" },
   { id: "br1", role: "lan" },
   { id: "eth3", role: "wan" },
   { id: "tunvless0", name: "VLESS", role: "tunnel" },
@@ -74,24 +73,21 @@ describe("interface choices", () => {
     assert.deepStrictEqual(ids(groupChoices([{ id: "eth9" }], []).rest), ["eth9"]);
   });
 
-  // Catches the NDMS name shown over a description, the system name lost, or a bare id given a second line.
-  it("a row shows the description, else the NDMS name, over the system name", () => {
-    assert.deepStrictEqual(ifaceTitle({ id: "ppp0", name: "Broadband", ndmsName: "PPPoE0" }), {
+  // Catches the alias shown over the system name, the system name lost, or a bare id given a second line.
+  it("a row shows the alias over the system name, and a bare id alone", () => {
+    assert.deepStrictEqual(ifaceTitle({ id: "ppp0", name: "Broadband" }), {
       title: "Broadband",
       sub: "ppp0",
     });
-    assert.deepStrictEqual(ifaceTitle({ id: "nwg2", ndmsName: "Wireguard2" }), {
-      title: "Wireguard2",
-      sub: "nwg2",
-    });
+    assert.deepStrictEqual(ifaceTitle({ id: "nwg2" }), { title: "nwg2", sub: undefined });
     assert.deepStrictEqual(ifaceTitle({ id: "eth9" }), { title: "eth9", sub: undefined });
   });
 
-  // Catches the segments missing on an empty query, a search blind to names, or the blackhole or a tunnel offered as a LAN.
+  // Catches the segments missing on an empty query, a search blind to aliases, or the blackhole or a tunnel offered as a LAN.
   it("LAN choices are the segments, or every match of a search", () => {
     assert.deepStrictEqual(ids(lanChoices(LIST, "", TUNNELS)), ["br0", "br1"]);
     assert.deepStrictEqual(ids(lanChoices(LIST, "ETH2", TUNNELS)), ["eth2.1"]);
-    assert.deepStrictEqual(ids(lanChoices(LIST, "pppoe", TUNNELS)), ["ppp0"]);
+    assert.deepStrictEqual(ids(lanChoices(LIST, "broad", TUNNELS)), ["ppp0"]);
     assert.deepStrictEqual(ids(lanChoices(LIST, "home", TUNNELS)), ["br0"]);
     assert.deepStrictEqual(ids(lanChoices(LIST, "vless", TUNNELS)), []);
     assert.deepStrictEqual(ids(lanChoices(LIST, "black", TUNNELS)), []);

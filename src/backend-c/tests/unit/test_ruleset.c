@@ -5,8 +5,8 @@
 
 #include "firc/events.h"
 #include "firc/ruleset.h"
-#include "firc/keenetic_policy.h"
 #include "firc/mark.h"
+#include "firc/neighdev.h"
 #include "firc/netfilter_cleaner.h"
 
 #include "fake_iptables.h"
@@ -298,13 +298,6 @@ SUITE(ruleset) {
     RUN_TEST(an_unusable_subnet_rule_is_skipped_without_a_word);
 }
 
-static bool t_mark(const char *policy, uint32_t *mark, void *ud) {
-    (void)ud;
-    if (strcmp(policy, "Kids") == 0) { *mark = 0x0ffffaabu; return true; }
-    if (strcmp(policy, "Guests") == 0) { *mark = 0x0ffffaadu; return true; }
-    return false;
-}
-
 /* One host: 192.168.1.30 and fd00::30. */
 static firc_err_t t_hosts(const firc_ip_t *net, uint8_t prefix, bool deny, firc_devsel_addr_fn cb, void *cb_ud,
                           void *ud) {
@@ -319,23 +312,7 @@ static firc_err_t t_hosts(const firc_ip_t *net, uint8_t prefix, bool deny, firc_
     return FIRC_OK;
 }
 
-/* Policy hosts: "Kids" 192.168.1.40 and fd00::40, "Hosted" (no mark) 192.168.1.50, "Guests" none. */
-static firc_err_t t_policy_hosts(const char *policy, bool deny, firc_devsel_addr_fn cb, void *cb_ud, void *ud) {
-    (void)ud;
-    (void)deny;
-    firc_ip_t k4 = {{192, 168, 1, 40}, 4};
-    firc_ip_t k6 = {{0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x40}, 16};
-    firc_ip_t h4 = {{192, 168, 1, 50}, 4};
-    if (strcmp(policy, "Kids") == 0) {
-        cb(&k4, cb_ud);
-        cb(&k6, cb_ud);
-    } else if (strcmp(policy, "Hosted") == 0) {
-        cb(&h4, cb_ud);
-    }
-    return FIRC_OK;
-}
-
-static const firc_ruleset_lookup_t k_lookup = {t_mark, t_hosts, t_policy_hosts, NULL, NULL, NULL};
+static const firc_ruleset_lookup_t k_lookup = {t_hosts, NULL};
 
 static firc_group_t *selector(char **allow, size_t na, char **deny, size_t nd) {
     firc_group_t *g = firc_group_new();
@@ -404,45 +381,9 @@ TEST a_prefix_entry_is_written_as_its_network(void) {
     PASS();
 }
 
-/* Catches: a policy mark written unmasked, allow and deny swapped, or the policy's hosts left out. */
-TEST policies_render_their_marks_and_their_hosts(void) {
-    char kids[] = "policy:Kids", guests[] = "policy:Guests";
-    char *allow[] = {kids}, *deny[] = {guests};
-    firc_group_t *g = selector(allow, 1, deny, 1);
-    firc_nf_devices_t d;
-    ASSERT_EQ(FIRC_OK, firc_ruleset_render_devices(g, &k_lookup, &d));
-    ASSERT_EQ_FMT((size_t)3, d.n_allow, "%zu");
-    ASSERT_EQ_FMT((size_t)1, d.n_deny, "%zu");
-    ASSERT_EQ(FIRC_NF_SRC_MARK, d.allow[0].kind);
-    ASSERT_EQ_FMT(0x0f00faabu, d.allow[0].mark, "0x%x");
-    const uint8_t k40[4] = {192, 168, 1, 40};
-    const uint8_t kfd40[16] = {0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x40};
-    ASSERT(is_addr(&d.allow[1], 4, k40, 32));
-    ASSERT(is_addr(&d.allow[2], 6, kfd40, 128));
-    ASSERT_EQ_FMT(0x0f00faadu, d.deny[0].mark, "0x%x");
-    firc_nf_devices_clear(&d);
-    firc_group_free(g);
-    PASS();
-}
-
-/* Catches: a policy without a firmware mark skipping its hosts too, so it marks nobody. */
-TEST a_policy_without_a_mark_renders_its_hosts(void) {
-    char hosted[] = "policy:Hosted";
-    char *allow[] = {hosted};
-    firc_group_t *g = selector(allow, 1, NULL, 0);
-    firc_nf_devices_t d;
-    ASSERT_EQ(FIRC_OK, firc_ruleset_render_devices(g, &k_lookup, &d));
-    ASSERT_EQ_FMT((size_t)1, d.n_allow, "%zu");
-    const uint8_t h50[4] = {192, 168, 1, 50};
-    ASSERT(is_addr(&d.allow[0], 4, h50, 32));
-    firc_nf_devices_clear(&d);
-    firc_group_free(g);
-    PASS();
-}
-
 /* Catches: an allow list that renders empty turned into allow_all. */
-TEST an_allow_list_of_unknown_policies_marks_nobody(void) {
-    char nope[] = "policy:Nope";
+TEST an_allow_list_that_renders_empty_marks_nobody(void) {
+    char nope[] = "not-a-device";
     char *allow[] = {nope};
     firc_group_t *g = selector(allow, 1, NULL, 0);
     firc_nf_devices_t d;
@@ -457,7 +398,7 @@ TEST an_allow_list_of_unknown_policies_marks_nobody(void) {
 
 /* Catches: a MAC entry dropped without the host table, or a duplicate source written twice. */
 TEST a_mac_entry_needs_no_table_and_a_duplicate_is_one_rule(void) {
-    char mac[] = "mac:aa:bb:cc:dd:ee:ff", kids1[] = "policy:Kids", kids2[] = "policy:Kids";
+    char mac[] = "mac:aa:bb:cc:dd:ee:ff", host1[] = "192.168.1.30", host2[] = "192.168.1.30";
     char *allow[] = {mac};
     firc_group_t *g = selector(allow, 1, NULL, 0);
     firc_nf_devices_t d;
@@ -469,10 +410,10 @@ TEST a_mac_entry_needs_no_table_and_a_duplicate_is_one_rule(void) {
     firc_nf_devices_clear(&d);
     firc_group_free(g);
 
-    char *twice[] = {kids1, kids2};
+    char *twice[] = {host1, host2};
     g = selector(twice, 2, NULL, 0);
     ASSERT_EQ(FIRC_OK, firc_ruleset_render_devices(g, &k_lookup, &d));
-    ASSERT_EQ_FMTm("its mark and its two host addresses, once", (size_t)3, d.n_allow, "%zu");
+    ASSERT_EQ_FMTm("the entry and its host's other address, once", (size_t)2, d.n_allow, "%zu");
     firc_nf_devices_clear(&d);
     firc_group_free(g);
     PASS();
@@ -556,82 +497,6 @@ TEST a_deny_entry_that_cannot_be_rendered_marks_nobody(void) {
     PASS();
 }
 
-static bool t_not_read(void *ud) {
-    (void)ud;
-    return false;
-}
-
-static bool t_read(void *ud) {
-    (void)ud;
-    return true;
-}
-
-/* Catches: a policy entry rendered before the first map marking everyone (a deny of nobody) or its allow siblings. */
-TEST a_policy_entry_before_the_first_map_marks_nobody(void) {
-    char kids[] = "policy:Kids", host[] = "192.168.1.30", other[] = "192.168.1.31";
-    char *deny_kids[] = {kids}, *allow_mixed[] = {host, kids}, *deny_addr[] = {other};
-    firc_ruleset_lookup_t early = {t_mark, t_hosts, t_policy_hosts, NULL, NULL, t_not_read};
-    firc_ruleset_lookup_t read = {t_mark, t_hosts, t_policy_hosts, NULL, NULL, t_read};
-    firc_nf_devices_t d;
-
-    firc_group_t *g = selector(NULL, 0, deny_kids, 1);
-    ASSERT_EQ(FIRC_OK, firc_ruleset_render_devices(g, &early, &d));
-    ASSERT(d.active);
-    ASSERT_FALSEm("no map yet: not everyone", d.allow_all);
-    ASSERT_EQ_FMT((size_t)0, d.n_allow, "%zu");
-    firc_nf_devices_clear(&d);
-    ASSERT_EQ(FIRC_OK, firc_ruleset_render_devices(g, &read, &d));
-    ASSERTm("the map read: everyone but Kids", d.allow_all);
-    ASSERT(d.n_deny >= 1);
-    firc_nf_devices_clear(&d);
-    firc_group_free(g);
-
-    g = selector(allow_mixed, 2, NULL, 0);
-    ASSERT_EQ(FIRC_OK, firc_ruleset_render_devices(g, &early, &d));
-    ASSERT_FALSE(d.allow_all);
-    ASSERT_EQ_FMTm("the address beside the unread policy is not marked either", (size_t)0, d.n_allow, "%zu");
-    firc_nf_devices_clear(&d);
-    firc_group_free(g);
-
-    g = selector(NULL, 0, deny_addr, 1);
-    ASSERT_EQ(FIRC_OK, firc_ruleset_render_devices(g, &early, &d));
-    ASSERTm("a selector naming no policy does not wait for the map", d.allow_all);
-    firc_nf_devices_clear(&d);
-    firc_group_free(g);
-    PASS();
-}
-
-/* A policy mark with no bits under firc's mask: 0x40ff0000 & 0xbf00ffff is 0. */
-static bool t_mark_zero(const char *policy, uint32_t *mark, void *ud) {
-    (void)ud;
-    if (strcmp(policy, "Zero") == 0) { *mark = 0x40ff0000u; return true; }
-    return false;
-}
-
-TEST a_policy_mark_that_masks_to_zero_is_not_written(void) {
-    firc_ruleset_lookup_t lk = {t_mark_zero, NULL, NULL, NULL, NULL, NULL};
-    char zero[] = "policy:Zero", host[] = "192.168.1.30";
-    char *allow[] = {zero, host}, *deny[] = {zero}, *allow_host[] = {host};
-
-    firc_group_t *g = selector(allow, 2, NULL, 0);
-    firc_nf_devices_t d;
-    ASSERT_EQ(FIRC_OK, firc_ruleset_render_devices(g, &lk, &d));
-    ASSERT_EQ_FMTm("only the address is written", (size_t)1, d.n_allow, "%zu");
-    ASSERT(is_addr(&d.allow[0], 4, k_30, 32));
-    firc_nf_devices_clear(&d);
-    firc_group_free(g);
-
-    g = selector(allow_host, 1, deny, 1);
-    ASSERT_EQ(FIRC_OK, firc_ruleset_render_devices(g, &lk, &d));
-    ASSERT(d.active);
-    ASSERT_FALSE(d.allow_all);
-    ASSERT_EQ_FMT((size_t)0, d.n_deny, "%zu");
-    ASSERT_EQ_FMTm("the group marks nobody", (size_t)0, d.n_allow, "%zu");
-    firc_nf_devices_clear(&d);
-    firc_group_free(g);
-    PASS();
-}
-
 /* A host address with no family (len 0), which written as is would be a /0. */
 static firc_err_t t_hosts_broken(const firc_ip_t *net, uint8_t prefix, bool deny, firc_devsel_addr_fn cb,
                                  void *cb_ud, void *ud) {
@@ -645,7 +510,7 @@ static firc_err_t t_hosts_broken(const firc_ip_t *net, uint8_t prefix, bool deny
 }
 
 TEST an_address_the_table_gets_wrong_is_not_written(void) {
-    static const firc_ruleset_lookup_t broken = {NULL, t_hosts_broken, NULL, NULL, NULL, NULL};
+    static const firc_ruleset_lookup_t broken = {t_hosts_broken, NULL};
     char host[] = "192.168.1.30";
     char *list[] = {host};
 
@@ -692,7 +557,7 @@ static bool devices_chain_has(firc_fake_ipt_t *fipt, const char *chain, const ch
     return false;
 }
 
-static const firc_ruleset_lookup_t k_moving = {NULL, t_hosts_moving, NULL, NULL, NULL, NULL};
+static const firc_ruleset_lookup_t k_moving = {t_hosts_moving, NULL};
 
 typedef struct nf_fx {
     firc_fake_ipt_t *fipt;
@@ -776,8 +641,8 @@ TEST sync_renders_the_selector_again_and_says_when_it_moved(void) {
 
 /* Catches: a MAC-only group re-rendered on every table change, or an address group not. */
 TEST a_selector_follows_the_table_unless_it_names_only_macs(void) {
-    char mac[] = "mac:aa:bb:cc:dd:ee:ff", addr[] = "192.168.1.60", pol[] = "policy:Kids";
-    char *only_mac[] = {mac}, *with_addr[] = {mac, addr}, *with_pol[] = {pol};
+    char mac[] = "mac:aa:bb:cc:dd:ee:ff", addr[] = "192.168.1.60", addr2[] = "192.168.1.61";
+    char *only_mac[] = {mac}, *with_addr[] = {mac, addr}, *with_addr_deny[] = {addr2};
     firc_ruleset_deps_t deps = {.chain_prefix = "FIRC_"};
     struct {
         char **allow;
@@ -790,7 +655,7 @@ TEST a_selector_follows_the_table_unless_it_names_only_macs(void) {
         {only_mac, 1, NULL, 0, true, false},
         {NULL, 0, only_mac, 1, true, false},
         {with_addr, 2, NULL, 0, true, true},
-        {only_mac, 1, with_pol, 1, true, true},
+        {only_mac, 1, with_addr_deny, 1, true, true},
     };
     for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++) {
         firc_group_t *g = selector(k[i].allow, k[i].na, k[i].deny, k[i].nd);
@@ -831,136 +696,71 @@ TEST a_table_refresh_renders_only_a_routed_group(void) {
     PASS();
 }
 
-/* The daemon's lookups over one map, as main.c hands it the live ones. */
-static bool m_mark(const char *policy, uint32_t *mark, void *ud) { return firc_kn_policy_map_mark(ud, policy, mark); }
-static firc_err_t m_hosts(const firc_ip_t *net, uint8_t prefix, bool deny, firc_devsel_addr_fn cb, void *cb_ud,
-                          void *ud) {
-    return firc_kn_policy_map_hosts_in(ud, net, prefix, deny, cb, cb_ud);
-}
-static firc_err_t m_policy_hosts(const char *policy, bool deny, firc_devsel_addr_fn cb, void *cb_ud, void *ud) {
-    return firc_kn_policy_map_policy_hosts(ud, policy, deny, cb, cb_ud);
-}
-static firc_err_t m_policy_nets(const char *policy, bool deny, firc_devsel_net_fn cb, void *cb_ud, void *ud) {
-    return firc_kn_policy_map_policy_nets(ud, policy, deny, cb, cb_ud);
-}
+/* The system's device table: two devices both listing 192.168.1.50 -- the TV (fd00::60, 2001:db8::60) and the
+   box (fd00::77). */
+static const firc_mac_t k_tv = {{0xaa, 0x00, 0x00, 0x00, 0x00, 0x01}};
+static const firc_mac_t k_box = {{0xaa, 0x00, 0x00, 0x00, 0x00, 0x02}};
 
-static const char k_stale[] =
-    "{\"host\":["
-    "{\"mac\":\"aa:00:00:00:00:01\",\"ip\":\"192.168.1.50\",\"ip6\":[\"fd00::60\",\"2001:db8::60\"],"
-    "\"policy\":\"Policy0\",\"active\":false},"
-    "{\"mac\":\"aa:00:00:00:00:02\",\"ip\":\"192.168.1.50\",\"ip6\":[\"fd00::77\"],\"policy\":\"\",\"active\":true}"
-    "]}";
+static const firc_ip_t k_table_addrs[] = {
+    {{192, 168, 1, 50}, 4},
+    {{0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x60}, 16},
+    {{0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x60}, 16},
+    {{192, 168, 1, 50}, 4},
+    {{0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x77}, 16},
+};
+static const firc_mac_t k_table_macs[] = {k_tv, k_tv, k_tv, k_box, k_box};
 
 static const uint8_t k_50[4] = {192, 168, 1, 50};
 static const uint8_t k_fd60[16] = {0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x60};
 static const uint8_t k_db60[16] = {0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x60};
 static const uint8_t k_fd77[16] = {0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x77};
 
-/* Catches: a deny rendering only the host the index picks, or an allow rendering every host. */
-TEST a_denied_address_renders_every_host_that_lists_it(void) {
-    firc_kn_policy_map_t *m = NULL;
-    ASSERT_EQ(FIRC_OK, firc_kn_policy_map_parse(k_stale, NULL, &m));
-    firc_ruleset_lookup_t lk = {m_mark, m_hosts, m_policy_hosts, m_policy_nets, m, NULL};
+static int g_asked_deny = -1;
+
+/* The table's own lookup, with the flag the render asked under. */
+static firc_err_t t_hosts_flagged(const firc_ip_t *net, uint8_t prefix, bool deny, firc_devsel_addr_fn cb,
+                                  void *cb_ud, void *ud) {
+    g_asked_deny = deny ? 1 : 0;
+    return firc_neighdev_hosts_in(net, prefix, deny, cb, cb_ud, ud);
+}
+
+/* Catches: a deny rendering only one of the devices that list the entry, a shared address written twice, or the
+   lookup asked with the wrong direction's flag. */
+TEST a_listed_address_renders_every_device_that_lists_it(void) {
+    firc_neighdev_t *nd = firc_neighdev_new();
+    ASSERT(nd != NULL);
+    ASSERT_EQ(FIRC_OK, firc_neighdev_load(nd, k_table_addrs, k_table_macs, 5));
+    firc_ruleset_lookup_t lk = {t_hosts_flagged, nd};
     char e[] = "192.168.1.50";
     char *list[] = {e};
 
     firc_group_t *g = selector(NULL, 0, list, 1);
     firc_nf_devices_t d;
+    g_asked_deny = -1;
     ASSERT_EQ(FIRC_OK, firc_ruleset_render_devices(g, &lk, &d));
+    ASSERT_EQ_FMTm("the lookup is asked to deny", 1, g_asked_deny, "%d");
     ASSERT(d.allow_all);
     ASSERT_EQ_FMT((size_t)4, d.n_deny, "%zu");
     ASSERT(is_addr(&d.deny[0], 4, k_50, 32));
-    ASSERT(is_addr(&d.deny[1], 6, k_fd60, 128));
-    ASSERT(is_addr(&d.deny[2], 6, k_db60, 128));
+    ASSERT(is_addr(&d.deny[1], 6, k_db60, 128));
+    ASSERT(is_addr(&d.deny[2], 6, k_fd60, 128));
     ASSERT(is_addr(&d.deny[3], 6, k_fd77, 128));
     firc_nf_devices_clear(&d);
     firc_group_free(g);
 
     g = selector(list, 1, NULL, 0);
+    g_asked_deny = -1;
     ASSERT_EQ(FIRC_OK, firc_ruleset_render_devices(g, &lk, &d));
-    ASSERT_EQ_FMT((size_t)2, d.n_allow, "%zu");
-    ASSERT(is_addr(&d.allow[0], 4, k_50, 32));
-    ASSERT(is_addr(&d.allow[1], 6, k_fd77, 128));
-    firc_nf_devices_clear(&d);
-    firc_group_free(g);
-    firc_kn_policy_map_free(m);
-    PASS();
-}
-
-/* Catches: a policy's segments not asked for, or a deny's segment returning a host of another policy on it. */
-TEST a_policy_renders_its_segments(void) {
-    firc_kn_policy_map_t *m = NULL;
-    ASSERT_EQ(FIRC_OK, firc_kn_policy_map_parse("{\"host\":[]}", "{\"Policy9\":{\"description\":\"Guests\"}}", &m));
-    ASSERT_EQ(FIRC_OK, firc_kn_policy_map_add_marks(m, "{\"Policy9\":{\"mark\":\"ffffaad\"}}"));
-    ASSERT_EQ(FIRC_OK, firc_kn_policy_map_add_segment(m, "Policy9", "10.99.0.1", "255.255.255.0"));
-    firc_ruleset_lookup_t lk = {m_mark, m_hosts, m_policy_hosts, m_policy_nets, m, NULL};
-    char e[] = "policy:Guests";
-    char *list[] = {e};
-    const uint8_t net[4] = {10, 99, 0, 0};
-
-    firc_group_t *g = selector(NULL, 0, list, 1);
-    firc_nf_devices_t d;
-    ASSERT_EQ(FIRC_OK, firc_ruleset_render_devices(g, &lk, &d));
-    ASSERT_EQ_FMT((size_t)2, d.n_deny, "%zu");
-    ASSERT_EQ(FIRC_NF_SRC_MARK, d.deny[0].kind);
-    ASSERT_EQ_FMT(0x0f00faadu, d.deny[0].mark, "0x%x");
-    ASSERT(is_addr(&d.deny[1], 4, net, 24));
-    firc_nf_devices_clear(&d);
-    firc_group_free(g);
-
-    g = selector(list, 1, NULL, 0);
-    ASSERT_EQ(FIRC_OK, firc_ruleset_render_devices(g, &lk, &d));
-    ASSERT_EQ_FMT((size_t)2, d.n_allow, "%zu");
-    ASSERT(is_addr(&d.allow[1], 4, net, 24));
-    firc_nf_devices_clear(&d);
-    firc_group_free(g);
-    firc_kn_policy_map_free(m);
-
-    ASSERT_EQ(FIRC_OK, firc_kn_policy_map_parse(
-                           "{\"host\":[{\"mac\":\"aa:00:00:00:00:0b\",\"ip\":\"10.99.0.5\",\"policy\":\"Policy0\","
-                           "\"active\":true}]}",
-                           "{\"Policy9\":{\"description\":\"Guests\"}}", &m));
-    ASSERT_EQ(FIRC_OK, firc_kn_policy_map_add_marks(m, "{\"Policy9\":{\"mark\":\"ffffaad\"}}"));
-    ASSERT_EQ(FIRC_OK, firc_kn_policy_map_add_segment(m, "Policy9", "10.99.0.1", "255.255.255.0"));
-    lk.ud = m;
-    g = selector(NULL, 0, list, 1);
-    ASSERT_EQ(FIRC_OK, firc_ruleset_render_devices(g, &lk, &d));
-    ASSERT_EQ_FMTm("the mark alone", (size_t)1, d.n_deny, "%zu");
-    ASSERT_EQ(FIRC_NF_SRC_MARK, d.deny[0].kind);
-    firc_nf_devices_clear(&d);
-    firc_group_free(g);
-    g = selector(list, 1, NULL, 0);
-    ASSERT_EQ(FIRC_OK, firc_ruleset_render_devices(g, &lk, &d));
-    ASSERT_EQ_FMTm("the mark alone", (size_t)1, d.n_allow, "%zu");
-    ASSERT_EQ(FIRC_NF_SRC_MARK, d.allow[0].kind);
-    firc_nf_devices_clear(&d);
-    firc_group_free(g);
-    firc_kn_policy_map_free(m);
-    PASS();
-}
-
-/* A segment with no family (len 0), which written as is would be a /0. */
-static firc_err_t t_nets_broken(const char *policy, bool deny, firc_devsel_net_fn cb, void *cb_ud, void *ud) {
-    (void)policy;
-    (void)deny;
-    (void)ud;
-    firc_ip_t none = {{10, 99, 0, 0}, 0};
-    cb(&none, 24, cb_ud);
-    return FIRC_OK;
-}
-
-TEST a_segment_the_table_gets_wrong_is_not_written(void) {
-    static const firc_ruleset_lookup_t broken = {NULL, NULL, NULL, t_nets_broken, NULL, NULL};
-    char pol[] = "policy:Guests", host[] = "192.168.1.30";
-    char *deny[] = {pol}, *allow[] = {host};
-    firc_group_t *g = selector(allow, 1, deny, 1);
-    firc_nf_devices_t d;
-    ASSERT_EQ(FIRC_OK, firc_ruleset_render_devices(g, &broken, &d));
-    ASSERT(d.active);
+    ASSERT_EQ_FMTm("the lookup is asked to allow", 0, g_asked_deny, "%d");
     ASSERT_FALSE(d.allow_all);
-    ASSERT_EQ_FMTm("the group marks nobody", (size_t)0, d.n_allow, "%zu");
+    ASSERT_EQ_FMT((size_t)4, d.n_allow, "%zu");
+    ASSERT(is_addr(&d.allow[0], 4, k_50, 32));
+    ASSERT(is_addr(&d.allow[1], 6, k_db60, 128));
+    ASSERT(is_addr(&d.allow[2], 6, k_fd60, 128));
+    ASSERT(is_addr(&d.allow[3], 6, k_fd77, 128));
     firc_nf_devices_clear(&d);
     firc_group_free(g);
+    firc_neighdev_free(nd);
     PASS();
 }
 
@@ -1111,22 +911,16 @@ int main(int argc, char **argv) {
     RUN_TEST(an_empty_selector_renders_no_chain);
     RUN_TEST(a_denied_address_brings_its_host_s_other_address);
     RUN_TEST(a_prefix_entry_is_written_as_its_network);
-    RUN_TEST(policies_render_their_marks_and_their_hosts);
-    RUN_TEST(a_policy_without_a_mark_renders_its_hosts);
-    RUN_TEST(an_allow_list_of_unknown_policies_marks_nobody);
+    RUN_TEST(an_allow_list_that_renders_empty_marks_nobody);
     RUN_TEST(a_mac_entry_needs_no_table_and_a_duplicate_is_one_rule);
     RUN_TEST(a_whole_family_entry_is_its_family_s_zero_prefix);
     RUN_TEST(a_prefix_off_a_byte_boundary_keeps_only_its_network_bits);
     RUN_TEST(a_deny_entry_that_cannot_be_rendered_marks_nobody);
-    RUN_TEST(a_policy_entry_before_the_first_map_marks_nobody);
-    RUN_TEST(a_policy_mark_that_masks_to_zero_is_not_written);
     RUN_TEST(an_address_the_table_gets_wrong_is_not_written);
     RUN_TEST(sync_renders_the_selector_again_and_says_when_it_moved);
     RUN_TEST(a_selector_follows_the_table_unless_it_names_only_macs);
     RUN_TEST(a_table_refresh_renders_only_a_routed_group);
-    RUN_TEST(a_denied_address_renders_every_host_that_lists_it);
-    RUN_TEST(a_policy_renders_its_segments);
-    RUN_TEST(a_segment_the_table_gets_wrong_is_not_written);
+    RUN_TEST(a_listed_address_renders_every_device_that_lists_it);
     RUN_TEST(an_entry_that_cannot_be_written_is_warned_once);
     RUN_TEST(a_ruleset_starts_its_list_on_the_entry_it_was_told);
     RUN_TEST(a_ruleset_started_blocked_writes_no_default);

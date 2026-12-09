@@ -8,19 +8,19 @@ export const BLOCK = "block";
 export const DNS = "dns";
 export const isSink = (id: string) => id === BLACKHOLE || id === BLOCK;
 export const isSynthetic = (id: string) => isSink(id) || id === DNS;
-export const DEVICE_PREFIXES = ["tunvless", "opkgtun"] as const;
+export const DEVICE_PREFIXES = ["tunvless"] as const;
 
 export const isTunnelDevice = (id: string, tunnels: readonly { device: string }[]) =>
   tunnels.some((tn) => tn.device === id);
 
 export function splitDevice(device: string): { prefix: string; num: string } {
-  const prefix = DEVICE_PREFIXES.find((p) => device.startsWith(p)) ?? DEVICE_PREFIXES[0];
+  const prefix: string = DEVICE_PREFIXES[0];
   return { prefix, num: device.startsWith(prefix) ? device.slice(prefix.length) : device };
 }
 const REST_ORDER: Record<string, number> = { wan: 0, lan: 1 };
 
 export function ifaceTitle(i: IfaceItem): { title: string; sub: string | undefined } {
-  const title = i.name || i.ndmsName;
+  const title = i.name;
   return title ? { title, sub: i.id } : { title: i.id, sub: undefined };
 }
 
@@ -46,7 +46,7 @@ export function lanChoices<T extends IfaceItem>(
   const usable = list.filter((i) => !isSynthetic(i.id) && !isTunnelDevice(i.id, tunnels));
   if (q === "") return usable.filter((i) => i.role === "lan");
   return usable.filter((i) =>
-    [i.id, i.name, i.ndmsName].some((s) => s !== undefined && s.toLowerCase().includes(q)),
+    [i.id, i.name].some((s) => s !== undefined && s.toLowerCase().includes(q)),
   );
 }
 

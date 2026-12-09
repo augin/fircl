@@ -438,13 +438,13 @@ TEST a_groups_device_selector_round_trips_through_the_api(void) {
     cJSON *out = NULL;
     ASSERT_EQ(200, do_request("POST", "/api/v1/groups",
                              "{\"name\":\"kids\",\"interface\":\"eth0\","
-                             "\"devices\":{\"allow\":[\"192.168.1.0/24\",\"policy:Kids\"],\"deny\":[\"192.168.1.5\"]}}",
+                             "\"devices\":{\"allow\":[\"192.168.1.0/24\",\"mac:aa:bb:cc:dd:ee:0f\"],\"deny\":[\"192.168.1.5\"]}}",
                              &out));
     cJSON *dev = cJSON_GetObjectItemCaseSensitive(out, "devices");
     ASSERT(cJSON_IsObject(dev));
     cJSON *allow = cJSON_GetObjectItemCaseSensitive(dev, "allow");
     ASSERT_EQ(2, cJSON_GetArraySize(allow));
-    ASSERT_STR_EQ("policy:Kids", cJSON_GetArrayItem(allow, 1)->valuestring);
+    ASSERT_STR_EQ("mac:aa:bb:cc:dd:ee:0f", cJSON_GetArrayItem(allow, 1)->valuestring);
     ASSERT_EQ(1, cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(dev, "deny")));
     cJSON_Delete(out);
 
@@ -452,6 +452,12 @@ TEST a_groups_device_selector_round_trips_through_the_api(void) {
                              "{\"name\":\"bad\",\"interface\":\"eth0\","
                              "\"devices\":{\"allow\":[\"the-tv\"]}}",
                              &out));
+    cJSON_Delete(out);
+    ASSERT_EQm("a policy: entry names no device kind", 400,
+               do_request("POST", "/api/v1/groups",
+                          "{\"name\":\"bad\",\"interface\":\"eth0\","
+                          "\"devices\":{\"allow\":[\"policy:Kids\"]}}",
+                          &out));
     cJSON_Delete(out);
     ASSERT_EQm("an entry that is not a string is refused, not dropped", 400,
                do_request("POST", "/api/v1/groups",

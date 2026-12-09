@@ -10,12 +10,10 @@
 
 #include <cjson/cJSON.h>
 
-#include "firc/keenetic_policy.h"
+#include "firc/neighdev.h"
 #include "firc/events.h"
 #include "firc/ifacename.h"
 #include "firc/json.h"
-#include "firc/keenetic_rci.h"
-#include "firc/keenetic_resolvers.h"
 #include "firc/log.h"
 #include "firc/models.h"
 
@@ -222,25 +220,6 @@ static void handle_events(firc_http_req_t *req, firc_http_res_t *res, void *ud) 
     firc_http_res_write_json(res, 200, out);
 }
 
-/* an empty list is an answer, not a failure: this router may have none configured */
-static cJSON *policies_body(firc_system_ctx_t *ctx) {
-    cJSON *out = cJSON_CreateObject();
-    if (out == NULL) { return NULL; }
-    cJSON *arr = cJSON_AddArrayToObject(out, "policies");
-    firc_kn_policy_info_t list[64];
-    size_t n = firc_kn_policies_list(ctx->policies, list, sizeof(list) / sizeof(list[0]));
-    for (size_t i = 0; i < n; i++) {
-        cJSON *item = cJSON_CreateObject();
-        cJSON_AddStringToObject(item, "name", list[i].name);
-        if (list[i].description[0] != '\0') {
-            cJSON_AddStringToObject(item, "description", list[i].description);
-        }
-        cJSON_AddNumberToObject(item, "devices", (double)list[i].devices);
-        cJSON_AddItemToArray(arr, item);
-    }
-    return out;
-}
-
 void firc_system_hosts_mark(cJSON *hosts, const firc_ifnet4_t *nets, size_t n, char *const *link, size_t n_link,
                             bool remap_on) {
     cJSON *h = NULL;
@@ -263,160 +242,89 @@ void firc_system_hosts_mark_running(cJSON *hosts, firc_ifnet4_t *nets, size_t n,
     firc_system_hosts_mark(hosts, nets, n, running->link, running->n_link, !running->dns_proxy.disable_remap53);
 }
 
-/* answered from the policy refresher's latest cached table, never a live RCI call */
+/* One JSON object per device (MAC) in the neighbour table: what the device picker names a selector with. */
+typedef struct hosts_json_ctx {
+    cJSON *arr;
+    bool oom;
+} hosts_json_ctx_t;
+
+static bool host_json(void *ud, const firc_mac_t *mac, const firc_ip_t *addrs, size_t n) {
+    hosts_json_ctx_t *c = ud;
+    static const firc_mac_t zero = {{0}};
+    if (memcmp(mac->b, zero.b, sizeof(zero.b)) == 0) { return true; } /* no MAC: not a device anyone can name */
+    char text[18];
+    firc_mac_format(mac, text);
+    cJSON *o = cJSON_CreateObject();
+    cJSON *ip6 = NULL;
+    const char *ip = "";
+    char v4[INET_ADDRSTRLEN] = "";
+    char v6[INET6_ADDRSTRLEN];
+    if (o == NULL || !cJSON_AddItemToArray(c->arr, o)) {
+        cJSON_Delete(o);
+        c->oom = true;
+        return false;
+    }
+    if (cJSON_AddStringToObject(o, "mac", text) == NULL) {
+        c->oom = true;
+        return false;
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (addrs[i].len == 4) {
+            if (v4[0] == '\0' && inet_ntop(AF_INET, addrs[i].b, v4, sizeof(v4)) != NULL) { ip = v4; }
+            continue;
+        }
+        if (inet_ntop(AF_INET6, addrs[i].b, v6, sizeof(v6)) == NULL) { continue; }
+        if (ip6 == NULL && (ip6 = cJSON_AddArrayToObject(o, "ip6")) == NULL) {
+            c->oom = true;
+            return false;
+        }
+        cJSON *str = cJSON_CreateString(v6);
+        if (str == NULL || !cJSON_AddItemToArray(ip6, str)) {
+            cJSON_Delete(str);
+            c->oom = true;
+            return false;
+        }
+    }
+    if (cJSON_AddStringToObject(o, "ip", ip) == NULL) {
+        c->oom = true;
+        return false;
+    }
+    return true;
+}
+
+/* the device table, read fresh when it can be: a host that just appeared should not wait for the next round */
 static cJSON *hosts_body(firc_system_ctx_t *ctx) {
+    if (ctx->neighdev != NULL) {
+        firc_rtnl_t *rtnl = firc_rtnl_open();
+        if (rtnl != NULL) {
+            (void)firc_neighdev_refresh(ctx->neighdev, rtnl, NULL);
+            firc_rtnl_close(rtnl);
+        }
+    }
     cJSON *out = cJSON_CreateObject();
-    cJSON *hosts = firc_kn_policies_hosts_json(ctx->policies);
-    if (out == NULL || hosts == NULL) {
+    cJSON *hosts = out != NULL ? cJSON_AddArrayToObject(out, "hosts") : NULL;
+    if (hosts == NULL) {
         cJSON_Delete(out);
-        cJSON_Delete(hosts);
+        return NULL;
+    }
+    hosts_json_ctx_t c = {.arr = hosts};
+    firc_neighdev_visit(ctx->neighdev, host_json, &c);
+    if (c.oom) {
+        cJSON_Delete(out);
         return NULL;
     }
     firc_ifnet4_t nets[64];
     size_t n = firc_ifnet4_list(nets, sizeof(nets) / sizeof(nets[0]));
     firc_system_hosts_mark_running(hosts, nets, n, ctx->app != NULL ? firc_app_running_settings(ctx->app) : NULL);
-    if (!cJSON_AddItemToObject(out, "hosts", hosts)) {
-        cJSON_Delete(hosts);
-        cJSON_Delete(out);
-        return NULL;
-    }
-    cJSON *peers = firc_kn_policies_peers_json(ctx->policies);
-    if (peers == NULL || !cJSON_AddItemToObject(out, "peers", peers)) {
-        cJSON_Delete(peers);
-        cJSON_Delete(out);
-        return NULL;
-    }
     return out;
-}
-
-static const unsigned FRESH_MS = 5000;
-static const uint64_t FRESH_WAIT_MS = 2000;
-static const uint64_t FRESH_TICK_MS = 100;
-
-typedef cJSON *(*fresh_body_fn)(firc_system_ctx_t *ctx);
-
-typedef struct fresh_waiter {
-    struct fresh_waiter *next;
-    firc_system_ctx_t *ctx;
-    firc_http_deferred_t *d;
-    fresh_body_fn build;
-    uint64_t round;
-    uint64_t until_ms;
-    int timer;
-    bool left;
-} fresh_waiter_t;
-
-static uint64_t mono_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
-}
-
-static uint8_t *fresh_answer(firc_system_ctx_t *ctx, fresh_body_fn build, int *status, size_t *len) {
-    cJSON *out = build(ctx);
-    *status = out != NULL ? 200 : 500;
-    if (out == NULL) { out = firc_json_error(firc_err_str(FIRC_ERR_NOMEM)); }
-    char *text = out != NULL ? firc_json_dump(out) : NULL;
-    cJSON_Delete(out);
-    if (text == NULL) {
-        *status = 500;
-        text = strdup("{\"error\":\"internal error\"}");
-    }
-    *len = text != NULL ? strlen(text) : 0;
-    return (uint8_t *)text;
-}
-
-static void fresh_unlink(fresh_waiter_t *w) {
-    for (fresh_waiter_t **link = &w->ctx->fresh_waiters; *link != NULL; link = &(*link)->next) {
-        if (*link == w) {
-            *link = w->next;
-            break;
-        }
-    }
-}
-
-static void fresh_tick(firc_loop_t *loop, void *ud) {
-    fresh_waiter_t *w = ud;
-    if (firc_kn_policies_rounds(w->ctx->policies) < w->round && mono_ms() < w->until_ms) { return; }
-    (void)firc_loop_del_timer(loop, w->timer);
-    fresh_unlink(w);
-    int status = 200;
-    size_t len = 0;
-    uint8_t *body = w->left ? NULL : fresh_answer(w->ctx, w->build, &status, &len);
-    firc_http_deferred_finish(w->d, status, "application/json; charset=utf-8", body, len);
-    free(w);
-}
-
-static void fresh_left(void *ud) {
-    ((fresh_waiter_t *)ud)->left = true;
-}
-
-static void answer_fresh(firc_http_res_t *res, firc_system_ctx_t *ctx, fresh_body_fn build) {
-    uint64_t round = firc_kn_policies_wake(ctx->policies, FRESH_MS);
-    fresh_waiter_t *w = round != 0 ? calloc(1, sizeof(*w)) : NULL;
-    firc_loop_t *loop = firc_http_res_loop(res);
-    if (w != NULL) {
-        w->ctx = ctx;
-        w->build = build;
-        w->round = round;
-        w->until_ms = mono_ms() + FRESH_WAIT_MS;
-        if (firc_loop_add_timer(loop, FRESH_TICK_MS, FRESH_TICK_MS, fresh_tick, w, &w->timer) != FIRC_OK) {
-            free(w);
-            w = NULL;
-        }
-    }
-    if (w != NULL) {
-        w->d = firc_http_res_defer(res, fresh_left, w);
-        if (w->d != NULL) {
-            w->next = ctx->fresh_waiters;
-            ctx->fresh_waiters = w;
-            return;
-        }
-        (void)firc_loop_del_timer(loop, w->timer);
-        free(w);
-    }
-    int status;
-    size_t len;
-    uint8_t *body = fresh_answer(ctx, build, &status, &len);
-    firc_http_res_take(res, status, "application/json; charset=utf-8", body, len);
-}
-
-static void handle_policies(firc_http_req_t *req, firc_http_res_t *res, void *ud) {
-    (void)req;
-    answer_fresh(res, ud, policies_body);
 }
 
 static void handle_hosts(firc_http_req_t *req, firc_http_res_t *res, void *ud) {
     (void)req;
-    answer_fresh(res, ud, hosts_body);
-}
-
-/* empty is an answer */
-static void handle_resolvers(firc_http_req_t *req, firc_http_res_t *res, void *ud) {
-    (void)req;
-    firc_system_ctx_t *ctx = ud;
-    cJSON *out = cJSON_CreateObject();
-    cJSON *arr = out != NULL ? cJSON_AddArrayToObject(out, "resolvers") : NULL;
-    if (arr == NULL) {
-        cJSON_Delete(out);
-        firc_http_res_write_error(res, 500, firc_err_str(FIRC_ERR_NOMEM));
-        return;
-    }
-    firc_kn_iface_resolvers_t list[32];
-    size_t n = firc_kn_resolvers_list(ctx->resolvers, list, sizeof(list) / sizeof(list[0]));
-    for (size_t i = 0; i < n; i++) {
-        cJSON *item = cJSON_CreateObject();
-        cJSON_AddStringToObject(item, "interface", list[i].iface);
-        cJSON *servers = cJSON_AddArrayToObject(item, "servers");
-        for (size_t j = 0; j < list[i].n; j++) {
-            char s[FIRC_RESOLVER_ADDR_STRLEN];
-            if (firc_resolver_addr_format(&list[i].servers[j], s, sizeof(s)) > 0) {
-                cJSON_AddItemToArray(servers, cJSON_CreateString(s));
-            }
-        }
-        cJSON_AddItemToArray(arr, item);
-    }
-    firc_http_res_write_json(res, 200, out);
+    cJSON *out = hosts_body(ud);
+    int status = out != NULL ? 200 : 500;
+    if (out == NULL) { out = firc_json_error(firc_err_str(FIRC_ERR_NOMEM)); }
+    firc_http_res_write_json(res, status, out);
 }
 
 /* ok false after 5s of failing passes, or firstWritePending true before the first pass completes */
@@ -821,17 +729,17 @@ typedef struct ifaces_read {
     firc_system_ctx_t *ctx;
     firc_loop_t *loop;
     pthread_t thread;
-    firc_kn_aliases_t aliases;
+    firc_iface_metas_t metas;
     atomic_bool stopping;
     bool posted;
     bool joined;
     ifaces_waiter_t *waiters;
 } ifaces_read_t;
 
-static char *interfaces_body(const firc_system_ctx_t *ctx, const firc_kn_aliases_t *aliases, int *status) {
+static char *interfaces_body(const firc_system_ctx_t *ctx, const firc_iface_metas_t *metas, int *status) {
     firc_iface_info_t *ifaces = NULL;
     size_t n = 0;
-    firc_err_t err = firc_app_list_interfaces(aliases, ctx->tunnels, &ifaces, &n);
+    firc_err_t err = firc_app_list_interfaces(metas, ctx->tunnels, &ifaces, &n);
     cJSON *out;
     if (err != FIRC_OK) {
         *status = 500;
@@ -854,7 +762,6 @@ static char *interfaces_body(const firc_system_ctx_t *ctx, const firc_kn_aliases
             cJSON *item = cJSON_CreateObject();
             cJSON_AddStringToObject(item, "id", ifaces[i].id);
             if (ifaces[i].name[0] != '\0') { cJSON_AddStringToObject(item, "name", ifaces[i].name); }
-            if (ifaces[i].ndms_name[0] != '\0') { cJSON_AddStringToObject(item, "ndmsName", ifaces[i].ndms_name); }
             cJSON_AddStringToObject(item, "role", firc_iface_role_name(ifaces[i].role));
             cJSON_AddItemToArray(arr, item);
         }
@@ -870,7 +777,7 @@ static char *interfaces_body(const firc_system_ctx_t *ctx, const firc_kn_aliases
 }
 
 static void read_free(ifaces_read_t *r) {
-    firc_kn_aliases_free(&r->aliases);
+    firc_iface_metas_free(&r->metas);
     free(r);
 }
 
@@ -884,10 +791,10 @@ static void read_drop(void *ud) {
 
 static void *read_thread(void *arg) {
     ifaces_read_t *r = arg;
-    firc_err_t err = firc_kn_get_iface_aliases(&r->aliases);
+    firc_err_t err = firc_iface_metas_get(&r->metas);
     if (err != FIRC_OK) {
-        FIRC_DEBUG("failed to load interface aliases: %s", firc_err_str(err));
-        firc_kn_aliases_free(&r->aliases);
+        FIRC_DEBUG("failed to load interface metadata: %s", firc_err_str(err));
+        firc_iface_metas_free(&r->metas);
     }
     r->posted = true;
     while (firc_loop_post_with_drop(r->loop, read_done, r, read_drop) != FIRC_OK) {
@@ -914,7 +821,7 @@ static void read_done(firc_loop_t *loop, void *ud) {
             ifaces_waiter_t *w = r->waiters;
             r->waiters = w->next;
             int status;
-            char *text = interfaces_body(r->ctx, &r->aliases, &status);
+            char *text = interfaces_body(r->ctx, &r->metas, &status);
             firc_http_deferred_finish(w->d, status, "application/json; charset=utf-8", (uint8_t *)text,
                                       text != NULL ? strlen(text) : 0);
             free(w);
@@ -985,12 +892,6 @@ static void stats_drop(firc_system_ctx_t *ctx) {
 void firc_system_close(firc_system_ctx_t *ctx) {
     (void)firc_app_set_dnsstats(ctx->app, NULL, NULL);
     stats_drop(ctx);
-    while (ctx->fresh_waiters != NULL) {
-        fresh_waiter_t *w = ctx->fresh_waiters;
-        ctx->fresh_waiters = w->next;
-        firc_http_deferred_drop(w->d);
-        free(w);
-    }
     ifaces_read_t *r = ctx->ifaces_read;
     if (r == NULL) { return; }
     ctx->ifaces_read = NULL;
@@ -1026,48 +927,6 @@ static void handle_save_config(firc_http_req_t *req, firc_http_res_t *res, void 
     firc_http_res_write(res, 200, NULL, NULL, 0);
 }
 
-static void handle_netfilterd_hook(firc_http_req_t *req, firc_http_res_t *res, void *ud) {
-    firc_system_ctx_t *ctx = ud;
-    size_t body_len;
-    const uint8_t *body = firc_http_req_body(req, &body_len);
-    cJSON *json = body_len > 0 ? cJSON_ParseWithLength((const char *)body, body_len) : NULL;
-    if (!json) {
-        firc_http_res_write_error(res, 400, "failed to parse request");
-        return;
-    }
-    cJSON *type_j = cJSON_GetObjectItemCaseSensitive(json, "type");
-    cJSON *table_j = cJSON_GetObjectItemCaseSensitive(json, "table");
-    FIRC_DEBUG("received netfilter.d event: type=%s table=%s",
-            cJSON_IsString(type_j) ? type_j->valuestring : "",
-            cJSON_IsString(table_j) ? table_j->valuestring : "");
-    cJSON_Delete(json);
-
-    /* never turned into an HTTP error: the firmware fires this hook mid-rewrite and ignores the answer */
-    (void)firc_app_force_commit_iptables(ctx->app);
-    firc_http_res_write(res, 200, NULL, NULL, 0);
-}
-
-static void handle_iflayer_hook(firc_http_req_t *req, firc_http_res_t *res, void *ud) {
-    firc_system_ctx_t *ctx = ud;
-    size_t body_len;
-    const uint8_t *body = firc_http_req_body(req, &body_len);
-    cJSON *json = body_len > 0 ? cJSON_ParseWithLength((const char *)body, body_len) : NULL;
-    const cJSON *iface = cJSON_GetObjectItemCaseSensitive(json, "iface");
-    if (!cJSON_IsString(iface) || !firc_is_interface_name(iface->valuestring)) {
-        cJSON_Delete(json);
-        firc_http_res_write_error(res, 400, "an interface name is required");
-        return;
-    }
-    const cJSON *layer = cJSON_GetObjectItemCaseSensitive(json, "layer");
-    const cJSON *level = cJSON_GetObjectItemCaseSensitive(json, "level");
-    char l1[33], l2[33];
-    firc_interface_name_for_log(cJSON_IsString(layer) ? layer->valuestring : "", l1, sizeof(l1));
-    firc_interface_name_for_log(cJSON_IsString(level) ? level->valuestring : "", l2, sizeof(l2));
-    FIRC_DEBUG("received iflayerchanged.d event: iface=%s layer=%s level=%s", iface->valuestring, l1, l2);
-    if (ctx->iface_event != NULL) { ctx->iface_event(ctx->iface_event_ud, iface->valuestring); }
-    cJSON_Delete(json);
-    firc_http_res_write(res, 200, NULL, NULL, 0);
-}
 
 #define DNSSTAT_PAGE_DEFAULT 50
 #define DNSSTAT_PAGE_MAX 500
@@ -1632,10 +1491,8 @@ void firc_system_register_routes(firc_httpd_t *h, firc_system_ctx_t *ctx) {
     must_route(h, "GET", "/api/v1/system/interfaces", handle_list_interfaces, ctx);
     must_route(h, "GET", "/api/v1/system/events", handle_events, ctx);
     must_route(h, "GET", "/api/v1/system/dnsstats", handle_dnsstats, ctx);
-    must_route(h, "GET", "/api/v1/system/policies", handle_policies, ctx);
     must_route(h, "GET", "/api/v1/system/hosts", handle_hosts, ctx);
     must_route(h, "GET", "/api/v1/system/pool", handle_pool, ctx);
-    must_route(h, "GET", "/api/v1/system/resolvers", handle_resolvers, ctx);
     must_route(h, "GET", "/api/v1/system/netfilter", handle_netfilter, ctx);
     must_route(h, "GET", "/api/v1/system/autolist", handle_autolist, ctx);
     must_route(h, "POST", "/api/v1/system/autolist/check", handle_autolist_check, ctx);
@@ -1644,7 +1501,5 @@ void firc_system_register_routes(firc_httpd_t *h, firc_system_ctx_t *ctx) {
     must_route(h, "POST", "/api/v1/system/autolist/candidates/{domain}/dismiss", handle_autolist_dismiss, ctx);
     must_route(h, "POST", "/api/v1/system/autolist/addresses/{address}/dismiss", handle_autolist_address_dismiss, ctx);
     must_route(h, "POST", "/api/v1/system/config/save", handle_save_config, ctx);
-    must_route(h, "POST", "/api/v1/system/hooks/netfilterd", handle_netfilterd_hook, ctx);
-    must_route(h, "POST", "/api/v1/system/hooks/iflayer", handle_iflayer_hook, ctx);
     firc_settings_register_routes(h, ctx);
 }

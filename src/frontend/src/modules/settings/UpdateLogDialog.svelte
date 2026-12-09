@@ -23,17 +23,17 @@
   >
     <div slot="body" class="body">
       <p>
-        {t("opkg exit {code}; firc {installed} is still running.")
-          .replace("{code}", String(result.opkgExit))
+        {t("dpkg exit {code}; firc {installed} is still running.")
+          .replace("{code}", String(result.installExit))
           .replace("{installed}", () => res.installed.version)}
       </p>
       {#if result.log}
         <pre data-testid="update-log">{result.log}</pre>
       {:else}
-        <p class="muted">{t("opkg printed nothing.")}</p>
+        <p class="muted">{t("dpkg printed nothing.")}</p>
       {/if}
       <p class="muted">
-        {t("opkg's output also went to the router's system log, tagged firc-update.")}
+        {t("dpkg's output also went to the system log, tagged firc-update.")}
       </p>
     </div>
   </GenericDialog>

@@ -1,4 +1,3 @@
-export const POLICY_PREFIX = "policy:";
 export const MAC_PREFIX = "mac:";
 
 export function normalizeMac(text: string): string | null {
@@ -79,11 +78,6 @@ function isV4Mapped(bytes: number[]): boolean {
 
 export function isValidDeviceEntry(text: string): boolean {
   if (text.startsWith(MAC_PREFIX)) return normalizeMac(text.slice(MAC_PREFIX.length)) !== null;
-
-  if (text.startsWith(POLICY_PREFIX)) {
-    const name = text.slice(POLICY_PREFIX.length);
-    return name.length > 0 && !name.startsWith(" ") && !name.endsWith(" ");
-  }
 
   const slash = text.indexOf("/");
   const addr = slash === -1 ? text : text.slice(0, slash);

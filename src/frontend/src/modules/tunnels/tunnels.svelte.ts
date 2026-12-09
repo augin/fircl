@@ -1,4 +1,4 @@
-import { fetchInterfaces, interfaces } from "../../data/interfaces.svelte";
+import { fetchInterfaces } from "../../data/interfaces.svelte";
 import { t } from "../../data/locale.svelte";
 import { settings } from "../settings/settings.svelte";
 
@@ -85,13 +85,7 @@ export class TunnelsStore {
 
   deviceProblemOf(tunnel: Tunnel, tr: (key: string) => string = (key) => key): string | null {
     if (this.isSaved(tunnel.id)) return null;
-    return deviceProblem(
-      tunnel.device,
-      $state.snapshot(this.data) as Tunnel[],
-      tunnel.id,
-      tr,
-      interfaces.list,
-    );
+    return deviceProblem(tunnel.device, $state.snapshot(this.data) as Tunnel[], tunnel.id, tr);
   }
 
   #adopt(tunnels: Tunnel[]) {

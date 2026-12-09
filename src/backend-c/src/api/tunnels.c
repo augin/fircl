@@ -166,8 +166,7 @@ static cJSON *tunnel_json(const firc_tunnel_t *t)
     ok = ok && cJSON_AddStringToObject(o, "id", t->id) != NULL &&
          cJSON_AddStringToObject(o, "device", t->device) != NULL &&
          cJSON_AddStringToObject(o, "description", t->description) != NULL &&
-         cJSON_AddBoolToObject(o, "enable", t->enable) != NULL &&
-         cJSON_AddBoolToObject(o, "routerPolicies", t->router_policies) != NULL;
+         cJSON_AddBoolToObject(o, "enable", t->enable) != NULL;
     if (ok) {
         ok = put_item(o, "uplink", up);
         up = NULL;
@@ -477,7 +476,7 @@ static const jkey_t TUNNEL_KEYS[] = {
     {"id", T_STR},     {"device", T_STR},  {"enable", T_BOOL},  {"uplink", T_OBJ},
     {"sources", T_ARR}, {"filter", T_STR},  {"order", T_ARR},    {"exclude", T_ARR},
     {"active", T_NUM}, {"by", T_STR},      {"interval", T_NUM}, {"silence", T_NUM}, {"failback", T_BOOL}, {"desync", T_BOOL}, {"desyncFallback", T_STR},
-    {"advanced", T_OBJ}, {"description", T_STR}, {"inbounds", T_ARR}, {"routerPolicies", T_BOOL},
+    {"advanced", T_OBJ}, {"description", T_STR}, {"inbounds", T_ARR},
 };
 static const jkey_t INBOUND_KEYS[] = {
     {"port", T_NUM}, {"listen", T_STR}, {"node", T_STR}, {"user", T_STR}, {"password", T_STR}};
@@ -836,8 +835,6 @@ static const char *status_name(firc_tun_status_t s)
         return "waiting";
     case FIRC_TUN_ST_UPLINK_DOWN:
         return "uplink_down";
-    case FIRC_TUN_ST_ROUTER:
-        return "router";
     case FIRC_TUN_ST_OFF:
     default:
         return "off";
@@ -1093,60 +1090,6 @@ static cJSON *inbounds_state_json(firc_tunnels_ctx_t *ctx, const firc_tunnel_t *
     return a;
 }
 
-static const char *opkg_state_name(firc_opkg_state_t s)
-{
-    switch (s) {
-    case FIRC_OPKG_READY:
-        return "ready";
-    case FIRC_OPKG_FAILED:
-        return "failed";
-    case FIRC_OPKG_FOREIGN:
-        return "foreign";
-    case FIRC_OPKG_PENDING:
-        break;
-    }
-    return "pending";
-}
-
-static const char *pol_state_name(firc_opkg_pol_t p)
-{
-    switch (p) {
-    case FIRC_OPKG_POL_ON:
-        return "on";
-    case FIRC_OPKG_POL_FAILED:
-        return "failed";
-    case FIRC_OPKG_POL_OFF:
-        break;
-    }
-    return "off";
-}
-
-static bool put_router(cJSON *o, firc_tunnels_ctx_t *ctx, const firc_tunnel_t *t)
-{
-    firc_opkgtun_seen_t r;
-    if (!firc_tunrun_router_of(ctx->run, t->id, &r)) {
-        return true;
-    }
-    cJSON *x = cJSON_CreateObject();
-    cJSON *p = cJSON_CreateObject();
-    bool ok = x != NULL && p != NULL && cJSON_AddStringToObject(x, "name", r.name) != NULL &&
-              cJSON_AddStringToObject(x, "state", opkg_state_name(r.state)) != NULL &&
-              cJSON_AddBoolToObject(x, "saved", r.saved) != NULL &&
-              cJSON_AddStringToObject(x, "error", r.error) != NULL &&
-              cJSON_AddStringToObject(p, "state", pol_state_name(r.policies)) != NULL &&
-              cJSON_AddStringToObject(p, "error", r.pol_error) != NULL;
-    if (ok) {
-        ok = put_item(x, "policies", p);
-        p = NULL;
-    }
-    cJSON_Delete(p);
-    if (!ok) {
-        cJSON_Delete(x);
-        return false;
-    }
-    return put_item(o, "router", x);
-}
-
 static cJSON *tunnel_state_json(firc_tunnels_ctx_t *ctx, const firc_tunnel_t *t, const firc_tun_state_t *st)
 {
     cJSON *o = cJSON_CreateObject();
@@ -1187,7 +1130,7 @@ static cJSON *tunnel_state_json(firc_tunnels_ctx_t *ctx, const firc_tunnel_t *t,
     ok = ok && cJSON_AddStringToObject(o, "id", t->id) != NULL &&
          cJSON_AddStringToObject(o, "device", t->device) != NULL && cJSON_AddBoolToObject(o, "enable", t->enable) != NULL &&
          cJSON_AddStringToObject(o, "status", status_name(st->status)) != NULL &&
-         cJSON_AddStringToObject(o, "why", st->why) != NULL && put_router(o, ctx, t);
+         cJSON_AddStringToObject(o, "why", st->why) != NULL;
     if (ok && t->desync) {
         ok = cJSON_AddNumberToObject(o, "desyncKeys", (double)firc_tunrun_desync_count(ctx->run, t->id)) != NULL;
     }

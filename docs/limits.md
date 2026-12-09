@@ -75,7 +75,8 @@ One iperf3 test at a time (`speedtest.c`): 20 s for the node's own tunnel to com
 
 ### Measured on the bench unit
 
-MT7621, 254 MB, kernel `4.9-ndm-5`; 23 300 IPv4 prefixes of eight lengths in a scratch `mangle` chain, jumped
+The bench unit is a router with an MT7621 SoC (254 MB, kernel `4.9-ndm-5`); on other hardware the
+numbers will differ. 23 300 IPv4 prefixes of eight lengths in a scratch `mangle` chain, jumped
 from `PREROUTING` only while `ping -c 20 127.0.0.1` ran; the cost per packet is half the RTT gain. Script:
 `tools/bench/run_subnet_sets.sh`. Rules were loaded by `iptables-restore --noflush` and the set by `ipset restore`, not by fircd. "Lines in the chain" is the line count of `iptables -S` on the scratch chain: it includes the `-N` line and leaves out B2's sub-chain, which is why C reads 3.
 

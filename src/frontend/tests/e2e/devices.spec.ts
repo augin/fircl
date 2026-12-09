@@ -5,43 +5,12 @@ import { GroupsPage } from "./pages/GroupsPage";
 import { signedIn } from "./pages/session";
 
 const HOSTS = [
-  {
-    mac: "aa:00:00:00:00:01",
-    name: "TV",
-    ip: "192.168.1.5",
-    ip6: ["fd00::5"],
-    active: true,
-    registered: true,
-    policy: "Policy0",
-  },
-  {
-    mac: "aa:00:00:00:00:02",
-    name: "Laptop",
-    ip: "192.168.1.6",
-    ip6: [],
-    active: false,
-    registered: true,
-    policy: "",
-  },
-  {
-    mac: "aa:00:00:00:00:03",
-    name: "Phone",
-    ip: "192.168.1.7",
-    ip6: [],
-    active: true,
-    registered: true,
-    policy: "Policy0",
-  },
+  { mac: "aa:00:00:00:00:01", ip: "192.168.1.5", ip6: ["fd00::5"] },
+  { mac: "aa:00:00:00:00:02", ip: "192.168.1.6", ip6: [] },
+  { mac: "aa:00:00:00:00:03", ip: "192.168.1.7", ip6: [] },
 ];
 
-const POLICIES = [{ name: "Policy0", description: "Kids", devices: 5 }];
-
-async function stub(
-  page: Page,
-  devices: { allow: string[]; deny: string[] },
-  hosts = HOSTS,
-  policies: { name: string; description: string; devices: number }[] = POLICIES,
-) {
+async function stub(page: Page, devices: { allow: string[]; deny: string[] }, hosts = HOSTS) {
   await page.route("**/groups?with_rules=true", (route) =>
     route.fulfill({
       json: {
@@ -53,7 +22,6 @@ async function stub(
   );
   await page.route("**/interfaces", (route) => route.fulfill({ json: { interfaces: ["eth0"] } }));
   await page.route("**/system/hosts", (route) => route.fulfill({ json: { hosts } }));
-  await page.route("**/system/policies", (route) => route.fulfill({ json: { policies } }));
 }
 
 async function openDevices(page: Page) {
@@ -66,8 +34,6 @@ async function openDevices(page: Page) {
 
 const row = (page: Page, mac: string) => page.locator(`li.host[data-mac="aa:00:00:00:00:${mac}"]`);
 const switchOf = (page: Page, mac: string) => row(page, mac).locator("[role=switch]");
-const policySwitch = (page: Page, name: string) =>
-  page.locator(`li.host[data-policy="${name}"] [role=switch]`);
 const done = (page: Page) => page.locator(".modal form button[type=submit]");
 const macOrder = (page: Page) =>
   page.locator("li.host[data-mac]").evaluateAll((els) => els.map((el) => el.dataset.mac));
@@ -87,9 +53,9 @@ async function savedDevices(page: Page, groupsPage: GroupsPage) {
 test.describe("Device dialog", () => {
   let groupsPage: GroupsPage;
 
-  // Catches the card counting entries instead of devices, or using the policy count before the hosts arrive.
+  // Catches the card counting entries instead of devices.
   test("the card's button says what the selection means", async ({ page }) => {
-    await stub(page, { allow: ["policy:Kids"], deny: [] });
+    await stub(page, { allow: ["mac:aa:00:00:00:00:01", "mac:aa:00:00:00:00:03"], deny: [] });
     await groupsPage.goto();
     const button = page.locator("button", { has: page.locator(".devices-icon") }).first();
     await expect(button).toHaveAttribute("aria-label", "2 devices");
@@ -122,7 +88,10 @@ test.describe("Device dialog", () => {
     expect(Math.abs(all!.width - only!.width)).toBeLessThanOrEqual(1);
     expect(only!.x + only!.width).toBeGreaterThan(seg!.x + seg!.width - 8);
     await expect(page.locator(".future")).toHaveText("New devices: the group will work for them.");
-    await expect(switchOf(page, "02")).toHaveAttribute("aria-label", "Laptop (192.168.1.6)");
+    await expect(switchOf(page, "02")).toHaveAttribute(
+      "aria-label",
+      "192.168.1.6 (aa:00:00:00:00:02)",
+    );
     await switchOf(page, "02").click();
     await expect(switchOf(page, "02")).toHaveAttribute("aria-checked", "false");
     await expect(row(page, "02").locator(".note")).toHaveText("excluded");
@@ -133,48 +102,6 @@ test.describe("Device dialog", () => {
     });
   });
 
-  // Catches a policy switch-on not writing an allow, or a host switched off not writing a deny of its MAC.
-  test("«только»: a policy on and one of its devices off saves allow policy, deny mac", async ({
-    page,
-  }) => {
-    await stub(page, { allow: [], deny: [] });
-    await groupsPage.goto();
-    await openDevices(page);
-    await page.locator(".seg .mode-only").click();
-    await expect(page.locator(".future")).toHaveText(
-      "New devices: the group will not work for them until you switch them on.",
-    );
-    await policySwitch(page, "Policy0").click();
-    await expect(row(page, "03").locator(".note")).toHaveText("on through policy Kids");
-    await expect(switchOf(page, "03")).toHaveAttribute("aria-checked", "true");
-    await switchOf(page, "03").click();
-    await expect(row(page, "03").locator(".note")).toHaveText("excluded from Kids");
-    await expect(switchOf(page, "01")).toHaveAttribute("aria-checked", "true");
-    await expect(page.locator(".works-for")).toHaveText("works for 1 of 3");
-    expect(await savedDevices(page, groupsPage)).toEqual({
-      allow: ["policy:Policy0"],
-      deny: ["mac:aa:00:00:00:00:03"],
-    });
-  });
-
-  // Catches a denied policy's hosts staying on or enabled.
-  test("a policy off in «для всех» locks its devices off", async ({ page }) => {
-    await stub(page, { allow: [], deny: [] });
-    await groupsPage.goto();
-    await openDevices(page);
-    await policySwitch(page, "Policy0").click();
-    const policyNote = await policySwitch(page, "Policy0").getAttribute("aria-describedby");
-    expect(policyNote).toBeTruthy();
-    await expect(page.locator(`[id="${policyNote}"]`)).toHaveText("excluded");
-    await expect(switchOf(page, "01")).toHaveAttribute("aria-checked", "false");
-    await expect(switchOf(page, "01")).toBeDisabled();
-    await expect(row(page, "01").locator(".note")).toHaveText("off by policy Kids");
-    const described = await switchOf(page, "01").getAttribute("aria-describedby");
-    expect(described).toBeTruthy();
-    await expect(page.locator(`[id="${described}"]`)).toHaveText("off by policy Kids");
-    await expect(switchOf(page, "02")).toBeEnabled();
-    expect(await savedDevices(page, groupsPage)).toEqual({ allow: [], deny: ["policy:Policy0"] });
-  });
 
   // Catches rows being reordered by the switch (selected-first) so a switched row jumps.
   test("a switched row keeps its position", async ({ page }) => {
@@ -213,7 +140,7 @@ test.describe("Device dialog", () => {
   // Catches choosing all-devices keeping an allow or dropping a deny.
   test("choosing «для всех» drops the allows and keeps the denies", async ({ page }) => {
     await stub(page, {
-      allow: ["policy:Policy0", "mac:aa:00:00:00:00:02", "10.0.0.0/8"],
+      allow: ["mac:aa:00:00:00:00:01", "mac:aa:00:00:00:00:02", "10.0.0.0/8"],
       deny: ["mac:aa:00:00:00:00:03"],
     });
     await groupsPage.goto();
@@ -227,36 +154,6 @@ test.describe("Device dialog", () => {
       allow: [],
       deny: ["mac:aa:00:00:00:00:03"],
     });
-  });
-
-  // Catches a policy denied under its other spelling staying on, or getting a second switch.
-  test("a policy denied by its other spelling is one switch, off", async ({ page }) => {
-    await stub(page, { allow: ["policy:Policy0"], deny: [] });
-    await groupsPage.goto();
-    await openDevices(page);
-    await expect(policySwitch(page, "Policy0")).toHaveAttribute("aria-checked", "true");
-    await page.locator("button.manual-toggle").click();
-    await page.locator("#devices-deny").fill("policy:Kids");
-    await expect(policySwitch(page, "Policy0")).toHaveAttribute("aria-checked", "false");
-    await expect(page.locator("li.host[data-policy]")).toHaveCount(1);
-    await expect(row(page, "01").locator(".note")).toHaveText("off by policy Kids");
-  });
-
-  // Catches a live switch for a policy no key can name, or one that does not say why.
-  test("a policy no key can name has a disabled switch that says why", async ({ page }) => {
-    await stub(page, { allow: [], deny: [] }, HOSTS, [
-      { name: "Policy1", description: "Policy0", devices: 0 },
-      { name: "Policy0", description: "", devices: 2 },
-    ]);
-    await groupsPage.goto();
-    await openDevices(page);
-    await expect(policySwitch(page, "Policy0")).toBeDisabled();
-    const note = await policySwitch(page, "Policy0").getAttribute("aria-describedby");
-    expect(note).toBeTruthy();
-    await expect(page.locator(`[id="${note}"]`)).toHaveText(
-      "unreachable: its name is taken by the description of policy Policy1",
-    );
-    await expect(policySwitch(page, "Policy1")).toBeEnabled();
   });
 
   // Catches the mode derived from the allow alone, so switching its device off flips it to all-devices.
@@ -359,7 +256,7 @@ test.describe("Device dialog", () => {
   // Catches opening and closing the dialog rewriting a selector that joinSelector would reorder.
   test("«Готово» with nothing touched leaves the group unchanged", async ({ page }) => {
     await stub(page, {
-      allow: ["192.168.1.0/24", "policy:Policy0", "mac:AA-00-00-00-00-01"],
+      allow: ["192.168.1.0/24", "mac:aa:00:00:00:00:03", "mac:AA-00-00-00-00-01"],
       deny: [],
     });
     await groupsPage.goto();
@@ -375,15 +272,7 @@ test.describe("Device dialog", () => {
     page,
   }) => {
     await stub(page, { allow: [], deny: [] }, [
-      {
-        mac: "aa:00:00:00:00:09",
-        name: "",
-        ip: "192.168.1.9",
-        ip6: [],
-        active: true,
-        registered: true,
-        policy: "",
-      },
+      { mac: "aa:00:00:00:00:09", ip: "192.168.1.9", ip6: [] },
     ]);
     await groupsPage.goto();
     await openDevices(page);
@@ -409,7 +298,7 @@ test.describe("Device dialog", () => {
       expect(box).not.toBeNull();
       expect(box!.x + box!.width).toBeLessThanOrEqual(400);
     }
-    await expect(tv).toContainText("TV");
+    await expect(tv).toContainText("aa:00:00:00:00:01");
     const overflow = await page.evaluate(() => {
       const modal = document.querySelector(".modal") as HTMLElement;
       return {
@@ -480,9 +369,6 @@ test.describe("Device dialog", () => {
       name: `Host ${i}`,
       ip: `192.168.1.${20 + i}`,
       ip6: [],
-      active: true,
-      registered: true,
-      policy: "",
     }));
     await stub(page, { allow: [], deny: [] }, many);
     await groupsPage.goto();
@@ -530,9 +416,6 @@ async function stubGroups(page: Page, devices: { allow: string[]; deny: string[]
   );
   await page.route("**/interfaces", (route) => route.fulfill({ json: { interfaces: ["eth0"] } }));
   await page.route("**/system/hosts", (route) => route.fulfill({ json: { hosts: HOSTS } }));
-  await page.route("**/system/policies", (route) =>
-    route.fulfill({ json: { policies: POLICIES } }),
-  );
 }
 
 const cardLabels = (page: Page) =>
@@ -599,7 +482,7 @@ test.describe("Bulk devices", () => {
   test("Replace gives every selected group the same devices", async ({ page }) => {
     await stubGroups(page, [
       { allow: [], deny: ["mac:aa:00:00:00:00:02"] },
-      { allow: ["policy:Kids"], deny: [] },
+      { allow: ["mac:aa:00:00:00:00:01"], deny: [] },
     ]);
     await groupsPage.goto();
     await selectGroup(page, "Media");
@@ -678,21 +561,15 @@ test.describe("Bulk devices", () => {
       { ...HOSTS[0], segment: "br0", intercepted: true },
       {
         mac: "aa:00:00:00:00:07",
-        name: "Console",
         ip: "192.168.2.20",
         ip6: [],
-        active: true,
-        registered: true,
-        policy: "Policy0",
         segment: "br1",
         intercepted: false,
       },
     ];
 
     async function stubSplit(page: Page, devices: { allow: string[]; deny: string[] }) {
-      await stub(page, devices, SPLIT_HOSTS as typeof HOSTS, [
-        { name: "Policy0", description: "Kids", devices: 2 },
-      ]);
+      await stub(page, devices, SPLIT_HOSTS as typeof HOSTS);
       await page.route("**/system/interfaces", (route) =>
         route.fulfill({
           json: {
@@ -705,10 +582,8 @@ test.describe("Bulk devices", () => {
       );
     }
 
-    // Catches a chosen device or policy outside the LAN interfaces left unmarked, or the segment shown by kernel name.
-    test("a chosen device outside the LAN interfaces is marked, and its policy", async ({
-      page,
-    }) => {
+    // Catches a chosen device outside the LAN interfaces left unmarked, or the segment shown by kernel name.
+    test("a chosen device outside the LAN interfaces is marked", async ({ page }) => {
       await stubSplit(page, { allow: ["mac:aa:00:00:00:00:07"], deny: [] });
       await groupsPage.goto();
       await openDevices(page);
@@ -717,13 +592,6 @@ test.describe("Bulk devices", () => {
       );
       await expect(row(page, "07").locator(".note.lan .lan-mark")).toHaveText("Guest");
       await expect(row(page, "01")).not.toContainText("LAN interfaces");
-      const kids = page.locator('li.host[data-policy="Policy0"]');
-      await expect(kids).not.toContainText("LAN interfaces");
-      await policySwitch(page, "Policy0").click();
-      await expect(kids).toContainText(
-        "Devices outside LAN interfaces: 1; domains do not work for them",
-      );
-      await expect(kids.locator(".note.lan .lan-mark")).toHaveText("1");
     });
 
     // Catches the notes shown in «для всех», where every device of the segment would be marked.

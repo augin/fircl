@@ -6,24 +6,24 @@
 #include <unistd.h>
 
 #include "firc/ifaddr.h"
-#include "firc/keenetic_rci.h"
+#include "firc/ifmeta.h"
 #include "firc/listen.h"
 #include "firc/log.h"
 
 bool firc_inbounds_wan_table(const char *const *link, size_t n, bool *wan, void *ud)
 {
     (void)ud;
-    firc_kn_aliases_t a = {0};
+    firc_iface_metas_t m = {0};
     memset(wan, 0, n * sizeof *wan);
-    if (firc_kn_get_iface_aliases(&a) != FIRC_OK) {
-        firc_kn_aliases_free(&a);
+    if (firc_iface_metas_get(&m) != FIRC_OK) {
+        firc_iface_metas_free(&m);
         FIRC_INFO("tunnels: interface roles unknown, inbounds skip the WAN check");
         return false;
     }
     for (size_t i = 0; i < n; i++) {
-        wan[i] = firc_kn_aliases_inet(&a, link[i]);
+        wan[i] = firc_iface_metas_wan(&m, link[i]);
     }
-    firc_kn_aliases_free(&a);
+    firc_iface_metas_free(&m);
     return true;
 }
 

@@ -6,13 +6,10 @@
   import GenericDialog from "../../../components/ui/GenericDialog.svelte";
   import SearchClear from "../../../components/ui/SearchClear.svelte";
   import { fetchHosts, hosts } from "../../../data/hosts.svelte";
-  import { interfaces } from "../../../data/interfaces.svelte";
   import { locale, t } from "../../../data/locale.svelte";
-  import { fetchPolicies, policies } from "../../../data/policies.svelte";
   import { GROUPS_STORE_CONTEXT, groupTitle, type GroupsStore } from "../groups.svelte";
 
   import { Search, SelectOpen } from "../../../components/ui/icons";
-  import { ifaceTitle } from "../../../data/iface-choices";
   import type { DeviceSelector, Group } from "../../../types";
   import {
     aggregate,
@@ -34,7 +31,7 @@
   const store = getContext<GroupsStore>(GROUPS_STORE_CONTEXT);
 
   let mode = $state<BulkMode>("keep");
-  let edits = $state.raw<BulkEdits>({ policies: new Map(), macs: new Map() });
+  let edits = $state.raw<BulkEdits>({ macs: new Map() });
   let query = $state("");
   let nowOpen = $state(false);
   let selector = $state.raw<DeviceSelector>({ allow: [], deny: [] });
@@ -44,7 +41,6 @@
 
   $effect(() => {
     if (open) {
-      void fetchPolicies();
       void fetchHosts();
     }
   });
@@ -52,7 +48,7 @@
   $effect(() => {
     if (!open) {
       mode = "keep";
-      edits = { policies: new Map(), macs: new Map() };
+      edits = { macs: new Map() };
       query = "";
       nowOpen = false;
     }
@@ -64,19 +60,19 @@
   });
   let selectors = $derived(selected.map((g) => g.devices));
   let n = $derived(selected.length);
-  let counts = $derived(aggregate(selectors, mode, policies.list, hosts.list));
+  let counts = $derived(aggregate(selectors, mode, hosts.list));
   let allRows = $derived(bulkRows(selectors, hosts.list));
   let rows = $derived(visibleRows(allRows, query));
   let results = $derived(
     selected.map((g) => ({
       group: g,
-      ...applyBulk(g.devices, edits, mode, policies.list, hosts.list),
+      ...applyBulk(g.devices, edits, mode, hosts.list),
     })),
   );
   let editChanges = $derived(results.filter((r) => r.sel !== null).length);
   let replaceChanges = $derived(selected.filter((g) => replaceWith(g.devices, selector)).length);
   let changes = $derived(view === "edit" ? editChanges : replaceChanges);
-  let edited = $derived(edits.policies.size + edits.macs.size);
+  let edited = $derived(edits.macs.size);
   let refusals = $derived(
     results.flatMap((r) => r.refused.map((refusal) => refusalText(r.group, refusal))),
   );
@@ -85,12 +81,12 @@
     return target === undefined ? true : target ? false : undefined;
   }
 
-  function cycle(kind: "policies" | "macs", key: string) {
-    const map = new Map(edits[kind]);
+  function cycle(key: string) {
+    const map = new Map(edits.macs);
     const target = next(map.get(key));
     if (target === undefined) map.delete(key);
     else map.set(key, target);
-    edits = { ...edits, [kind]: map };
+    edits = { macs: map };
   }
 
   function checked(target: boolean | undefined, on: number): "true" | "false" | "mixed" {
@@ -109,31 +105,13 @@
     return `${nowText(on, true)} → ${target ? t("on in all") : t("off in all")}`;
   }
 
-  const policyLabel = (id: string) => {
-    const pol = policies.list.find((p) => p.name === id);
-    return pol?.description || id;
-  };
-
   function hostName(mac: string): string {
     const row = allRows.find((r) => r.mac === mac);
-    return row?.name || row?.ip || mac;
+    return row?.ip || mac;
   }
 
-  function reasonText(refusal: Extract<Refusal, { kind: "locked" }>): string {
-    const note = refusal.note;
-    if (note?.kind !== "policy-off") return t("off by a manual entry");
-    const segment = note.segment;
-    const policy =
-      segment === undefined
-        ? note.policy
-        : t("{policy} of segment {segment}")
-            .replace("{policy}", () => note.policy)
-            .replace(
-              "{segment}",
-              () =>
-                ifaceTitle(interfaces.list.find((i) => i.id === segment) ?? { id: segment }).title,
-            );
-    return t("off by policy {name}").replace("{name}", () => policy);
+  function reasonText(): string {
+    return t("off by a manual entry");
   }
 
   function refusalText(group: Group, refusal: Refusal): string {
@@ -144,15 +122,11 @@
           "{group}",
           () => name,
         );
-      case "taken":
-        return t("In {group}, policy {name} stays as it is: its name is taken by another policy")
-          .replace("{group}", () => name)
-          .replace("{name}", () => policyLabel(refusal.policy));
       case "locked":
         return t("In {group}, {device} stays as it is: {reason}")
           .replace("{group}", () => name)
           .replace("{device}", () => hostName(refusal.mac))
-          .replace("{reason}", () => reasonText(refusal));
+          .replace("{reason}", () => reasonText());
     }
   }
 
@@ -197,9 +171,7 @@
   function submit() {
     if (view === "edit") {
       if (editChanges === 0) return;
-      store.setSelectedDevices(
-        (g) => applyBulk(g.devices, edits, mode, policies.list, hosts.list).sel,
-      );
+      store.setSelectedDevices((g) => applyBulk(g.devices, edits, mode, hosts.list).sel);
       close();
       return;
     }
@@ -261,32 +233,6 @@
       </section>
 
       <section class="block">
-        <div class="label">{t("Policies")}</div>
-        {#if policies.list.length > 0}
-          <ul class="rows">
-            {#each policies.list as pol (pol.name)}
-              {@const target = edits.policies.get(pol.name)}
-              {@const on = counts.policies.get(pol.name) ?? 0}
-              <li class="row" class:edited={target !== undefined} data-policy={pol.name}>
-                <button
-                  type="button"
-                  class="tri"
-                  role="checkbox"
-                  aria-checked={checked(target, on)}
-                  aria-label={pol.description || pol.name}
-                  onclick={() => cycle("policies", pol.name)}
-                ></button>
-                <span class="name">{pol.description || pol.name}</span>
-                <span class="state">{stateText(target, on)}</span>
-              </li>
-            {/each}
-          </ul>
-        {:else if policies.loaded}
-          <p class="hint">{t("This router has no policies.")}</p>
-        {/if}
-      </section>
-
-      <section class="block">
         <div class="label-row">
           <div class="label">{t("Devices")}</div>
           {#if edited > 0}
@@ -299,8 +245,8 @@
             type="search"
             class="host-search"
             bind:value={query}
-            placeholder={t("Search by name, IP or MAC")}
-            aria-label={t("Search by name, IP or MAC")}
+            placeholder={t("Search by IP or MAC")}
+            aria-label={t("Search by IP or MAC")}
             onkeydown={(e) => {
               if (e.key === "Enter") e.preventDefault();
             }}
@@ -318,10 +264,10 @@
                   class="tri"
                   role="checkbox"
                   aria-checked={checked(target, on)}
-                  aria-label={row.name ? `${row.name} (${row.ip || row.mac})` : row.ip || row.mac}
-                  onclick={() => cycle("macs", row.mac)}
+                  aria-label={row.ip || row.mac}
+                  onclick={() => cycle(row.mac)}
                 ></button>
-                <span class="name">{row.name || row.mac}</span>
+                <span class="name">{row.mac}</span>
                 <span class="ip">{row.unknown ? t("not on the network now") : row.ip}</span>
                 <span class="state">{stateText(target, on)}</span>
               </li>
@@ -351,7 +297,7 @@
           <dl class="now-list">
             {#each selected as g (g.id)}
               <dt>{groupTitle(g)}</dt>
-              <dd>{coverageLabel(g.devices, hosts.list, policies.list, t, locale.current)}</dd>
+              <dd>{coverageLabel(g.devices, hosts.list, t, locale.current)}</dd>
             {/each}
           </dl>
         {/if}
@@ -371,7 +317,7 @@
     {#if view === "replace" && nothingChosen}
       <p class="hint done-hint" id="bulk-done-hint">
         {t(
-          "Switch on at least one device or policy, or choose “For every device”. To make the group work for nobody, switch the group off on the main page.",
+          "Switch on at least one device, or choose “For every device”. To make the group work for nobody, switch the group off on the main page.",
         )}
       </p>
     {:else}

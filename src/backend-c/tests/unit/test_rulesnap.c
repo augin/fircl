@@ -60,7 +60,7 @@ TEST only_an_enabled_group_with_a_selector_needs_the_device_map(void)
     firc_config_add_group(&cfg, open);
     bool open_only = firc_config_selects_devices(&cfg);
     firc_group_t *off = make_group((firc_id_t){{2, 0, 0, 0}}, "off", false);
-    add_entry(&off->devices.allow, &off->devices.n_allow, "policy:Kids");
+    add_entry(&off->devices.allow, &off->devices.n_allow, "mac:aa:bb:cc:dd:ee:ff");
     firc_config_add_group(&cfg, off);
     bool off_only = firc_config_selects_devices(&cfg);
     firc_group_t *deny = make_group((firc_id_t){{3, 0, 0, 0}}, "deny", true);
@@ -99,14 +99,41 @@ static const char *owner_for(const firc_ruleset_snapshot_t *snap, const char *cl
 {
     firc_ip_t c = client_at(client);
     const firc_group_snapshot_t *g =
-        firc_ruleset_snapshot_owner(snap, "x.shared.test", &c, NULL, NULL, NULL, NULL);
+        firc_ruleset_snapshot_owner(snap, "x.shared.test", &c, NULL, NULL, NULL);
     return g != NULL ? g->name : "-";
 }
 
-static bool in_kids(const char *policy, const firc_ip_t *client, void *ud)
+/* One device: 192.168.1.5 is the TV, MAC aa:bb:cc:dd:ee:ff. */
+static size_t tv_device(const firc_ip_t *client, firc_ip_t *out, size_t cap, firc_mac_t *mac, void *ud)
 {
+    (void)out;
+    (void)cap;
     (void)ud;
-    return strcmp(policy, "Kids") == 0 && client->b[3] == 5;
+    firc_ip_t tv = client_at("192.168.1.5");
+    if (client != NULL && client->len == 4 && memcmp(client->b, tv.b, 4) == 0) {
+        static const firc_mac_t m = {{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff}};
+        *mac = m;
+    }
+    return 0;
+}
+
+/* Catches: the selector asked without the caller's device table. */
+TEST a_mac_entry_is_resolved_by_the_callers_device_table(void)
+{
+    firc_config_t cfg = make_cfg();
+    firc_group_t *upper = shared_group(&cfg, 1, "upper", true);
+    add_entry(&upper->devices.allow, &upper->devices.n_allow, "mac:aa:bb:cc:dd:ee:ff");
+    shared_group(&cfg, 2, "lower", true);
+    firc_ruleset_snapshot_t *snap = firc_ruleset_snapshot_build(&cfg);
+    firc_ip_t tv = client_at("192.168.1.5"), other = client_at("192.168.1.9");
+    const firc_group_snapshot_t *g =
+        firc_ruleset_snapshot_owner(snap, "x.shared.test", &tv, tv_device, NULL, NULL);
+    ASSERT(g != NULL && strcmp(g->name, "upper") == 0);
+    g = firc_ruleset_snapshot_owner(snap, "x.shared.test", &other, tv_device, NULL, NULL);
+    ASSERT(g != NULL && strcmp(g->name, "lower") == 0);
+    firc_ruleset_snapshot_free(snap);
+    firc_config_clear(&cfg);
+    PASS();
 }
 
 /* Catches: the owner chosen by the device first, so a scoped group below takes an unscoped upper group's devices. */
@@ -138,9 +165,9 @@ TEST disjoint_selectors_split_one_name(void)
     ASSERT_STR_EQm("a device neither admits has no owner", "-", owner_for(snap, "192.168.1.7"));
     firc_ip_t stranger = client_at("192.168.1.7");
     const firc_group_snapshot_t *first = NULL;
-    ASSERT_EQ(NULL, firc_ruleset_snapshot_owner(snap, "x.shared.test", &stranger, NULL, NULL, NULL, &first));
+    ASSERT_EQ(NULL, firc_ruleset_snapshot_owner(snap, "x.shared.test", &stranger, NULL, NULL, &first));
     ASSERTm("the first matching group is still named", first != NULL && strcmp(first->name, "upper") == 0);
-    ASSERT_EQ(NULL, firc_ruleset_snapshot_owner(snap, "x.other.test", &stranger, NULL, NULL, NULL, &first));
+    ASSERT_EQ(NULL, firc_ruleset_snapshot_owner(snap, "x.other.test", &stranger, NULL, NULL, &first));
     ASSERT_EQm("no match names no group", NULL, first);
     firc_ruleset_snapshot_free(snap);
     firc_config_clear(&cfg);
@@ -156,7 +183,7 @@ TEST a_query_without_a_client_goes_to_the_first_matching_group(void)
     shared_group(&cfg, 2, "lower", true);
     firc_ruleset_snapshot_t *snap = firc_ruleset_snapshot_build(&cfg);
     const firc_group_snapshot_t *g =
-        firc_ruleset_snapshot_owner(snap, "x.shared.test", NULL, NULL, NULL, NULL, NULL);
+        firc_ruleset_snapshot_owner(snap, "x.shared.test", NULL, NULL, NULL, NULL);
     ASSERT(g != NULL);
     ASSERT_STR_EQ("upper", g->name);
     firc_ruleset_snapshot_free(snap);
@@ -189,24 +216,6 @@ TEST a_disabled_rule_or_group_is_skipped(void)
     shared_group(&cfg, 3, "lower", true);
     firc_ruleset_snapshot_t *snap = firc_ruleset_snapshot_build(&cfg);
     ASSERT_STR_EQ("lower", owner_for(snap, "192.168.1.5"));
-    firc_ruleset_snapshot_free(snap);
-    firc_config_clear(&cfg);
-    PASS();
-}
-
-/* Catches: the selector asked without the caller's policy resolver. */
-TEST a_policy_entry_is_resolved_by_the_callers_resolver(void)
-{
-    firc_config_t cfg = make_cfg();
-    firc_group_t *upper = shared_group(&cfg, 1, "upper", true);
-    add_entry(&upper->devices.allow, &upper->devices.n_allow, "policy:Kids");
-    shared_group(&cfg, 2, "lower", true);
-    firc_ruleset_snapshot_t *snap = firc_ruleset_snapshot_build(&cfg);
-    firc_ip_t kid = client_at("192.168.1.5"), other = client_at("192.168.1.9");
-    const firc_group_snapshot_t *g = firc_ruleset_snapshot_owner(snap, "x.shared.test", &kid, in_kids, NULL, NULL, NULL);
-    ASSERT(g != NULL && strcmp(g->name, "upper") == 0);
-    g = firc_ruleset_snapshot_owner(snap, "x.shared.test", &other, in_kids, NULL, NULL, NULL);
-    ASSERT(g != NULL && strcmp(g->name, "lower") == 0);
     firc_ruleset_snapshot_free(snap);
     firc_config_clear(&cfg);
     PASS();
@@ -306,7 +315,7 @@ TEST a_snapshot_with_two_holders_outlives_the_first_free(void)
     firc_ruleset_snapshot_t *other = firc_ruleset_snapshot_ref(snap);
     ASSERT(other == snap);
     firc_ruleset_snapshot_free(snap);
-    ASSERT(firc_ruleset_snapshot_owner(other, "sub.example.com", NULL, NULL, NULL, NULL, NULL) != NULL);
+    ASSERT(firc_ruleset_snapshot_owner(other, "sub.example.com", NULL, NULL, NULL, NULL) != NULL);
     firc_ruleset_snapshot_free(other);
 
     firc_config_clear(&cfg);
@@ -327,7 +336,7 @@ TEST a_list_group_above_a_manual_group_owns_a_shared_name(void)
 
     firc_ruleset_snapshot_t *snap = firc_ruleset_snapshot_build(&cfg);
     const firc_group_snapshot_t *owner =
-        firc_ruleset_snapshot_owner(snap, "shared.example", NULL, NULL, NULL, NULL, NULL);
+        firc_ruleset_snapshot_owner(snap, "shared.example", NULL, NULL, NULL, NULL);
     ASSERT(owner != NULL);
     ASSERT(firc_id_equal(lg->id, owner->id));
 
@@ -349,7 +358,7 @@ TEST a_manual_group_above_a_list_group_owns_a_shared_name(void)
 
     firc_ruleset_snapshot_t *snap = firc_ruleset_snapshot_build(&cfg);
     const firc_group_snapshot_t *owner =
-        firc_ruleset_snapshot_owner(snap, "shared.example", NULL, NULL, NULL, NULL, NULL);
+        firc_ruleset_snapshot_owner(snap, "shared.example", NULL, NULL, NULL, NULL);
     ASSERT(owner != NULL);
     ASSERT(firc_id_equal(mg->id, owner->id));
 
@@ -370,9 +379,9 @@ TEST a_hand_rule_and_a_list_rule_of_one_group_give_one_owner(void)
     firc_ruleset_snapshot_t *snap = firc_ruleset_snapshot_build(&cfg);
     ASSERT_EQ_FMTm("one entry for the group, not two", (size_t)1, snap->n_groups, "%zu");
     const firc_group_snapshot_t *owner_a =
-        firc_ruleset_snapshot_owner(snap, "a.example", NULL, NULL, NULL, NULL, NULL);
+        firc_ruleset_snapshot_owner(snap, "a.example", NULL, NULL, NULL, NULL);
     const firc_group_snapshot_t *owner_b =
-        firc_ruleset_snapshot_owner(snap, "b.example", NULL, NULL, NULL, NULL, NULL);
+        firc_ruleset_snapshot_owner(snap, "b.example", NULL, NULL, NULL, NULL);
     ASSERT(owner_a != NULL);
     ASSERT(owner_b != NULL);
     ASSERT(firc_id_equal(g->id, owner_a->id));
@@ -396,11 +405,11 @@ TEST a_name_of_the_second_list_belongs_to_the_group(void)
     firc_config_add_group(&cfg, g);
 
     firc_ruleset_snapshot_t *snap = firc_ruleset_snapshot_build(&cfg);
-    const firc_group_snapshot_t *owner = firc_ruleset_snapshot_owner(snap, "b.com", NULL, NULL, NULL, NULL, NULL);
+    const firc_group_snapshot_t *owner = firc_ruleset_snapshot_owner(snap, "b.com", NULL, NULL, NULL, NULL);
     ASSERT(owner != NULL);
     ASSERT(firc_id_equal(g->id, owner->id));
-    ASSERT(firc_ruleset_snapshot_owner(snap, "a.com", NULL, NULL, NULL, NULL, NULL) != NULL);
-    ASSERT(firc_ruleset_snapshot_owner(snap, "c.com", NULL, NULL, NULL, NULL, NULL) == NULL);
+    ASSERT(firc_ruleset_snapshot_owner(snap, "a.com", NULL, NULL, NULL, NULL) != NULL);
+    ASSERT(firc_ruleset_snapshot_owner(snap, "c.com", NULL, NULL, NULL, NULL) == NULL);
     firc_ruleset_snapshot_free(snap);
     firc_config_clear(&cfg);
     PASS();
@@ -419,7 +428,7 @@ TEST a_disabled_rule_of_one_list_leaves_the_other(void)
     firc_config_add_group(&cfg, g);
 
     firc_ruleset_snapshot_t *snap = firc_ruleset_snapshot_build(&cfg);
-    ASSERT(firc_ruleset_snapshot_owner(snap, "c.com", NULL, NULL, NULL, NULL, NULL) != NULL);
+    ASSERT(firc_ruleset_snapshot_owner(snap, "c.com", NULL, NULL, NULL, NULL) != NULL);
     firc_ruleset_snapshot_free(snap);
     firc_config_clear(&cfg);
     PASS();
@@ -539,15 +548,15 @@ TEST the_first_group_in_config_order_owns_the_name(void)
     ASSERT(snap != NULL);
 
     const firc_group_snapshot_t *w =
-        firc_ruleset_snapshot_owner(snap, "www.example.com", NULL, NULL, NULL, NULL, NULL);
+        firc_ruleset_snapshot_owner(snap, "www.example.com", NULL, NULL, NULL, NULL);
     ASSERT(w != NULL);
     ASSERT_STR_EQm("the earlier group wins, not the later one", "first", w->name);
 
-    w = firc_ruleset_snapshot_owner(snap, "other.test", NULL, NULL, NULL, NULL, NULL);
+    w = firc_ruleset_snapshot_owner(snap, "other.test", NULL, NULL, NULL, NULL);
     ASSERT(w != NULL);
     ASSERT_STR_EQ("third", w->name);
 
-    ASSERT_EQ(NULL, firc_ruleset_snapshot_owner(snap, "unmatched.invalid", NULL, NULL, NULL, NULL, NULL));
+    ASSERT_EQ(NULL, firc_ruleset_snapshot_owner(snap, "unmatched.invalid", NULL, NULL, NULL, NULL));
 
     firc_ruleset_snapshot_free(snap);
     firc_config_clear(&cfg);
@@ -585,7 +594,7 @@ TEST a_rule_that_cannot_compile_is_skipped_quietly_at_rebuild(void)
         }
         ASSERT_EQ_FMTm(out, (size_t)0, lines, "%zu");
 
-        ASSERT(firc_ruleset_snapshot_owner(snap, "ok.example.com", NULL, NULL, NULL, NULL, NULL) != NULL);
+        ASSERT(firc_ruleset_snapshot_owner(snap, "ok.example.com", NULL, NULL, NULL, NULL) != NULL);
         firc_ruleset_snapshot_free(snap);
     }
     firc_config_clear(&cfg);
@@ -637,8 +646,8 @@ TEST a_kept_out_group_is_out_of_the_view_and_of_provisional(void)
     firc_ruleset_snapshot_t *snap = firc_ruleset_snapshot_build_where(&cfg, all_but_2, NULL);
     ASSERT(snap != NULL);
     ASSERT_EQ(1u, (unsigned)snap->n_groups);
-    ASSERT(firc_ruleset_snapshot_owner(snap, "a.example.com", NULL, NULL, NULL, NULL, NULL) != NULL);
-    ASSERT_EQ(NULL, firc_ruleset_snapshot_owner(snap, "b.example.com", NULL, NULL, NULL, NULL, NULL));
+    ASSERT(firc_ruleset_snapshot_owner(snap, "a.example.com", NULL, NULL, NULL, NULL) != NULL);
+    ASSERT_EQ(NULL, firc_ruleset_snapshot_owner(snap, "b.example.com", NULL, NULL, NULL, NULL));
     ASSERT_FALSEm("a group out of the view makes nothing provisional", snap->provisional);
     firc_ruleset_snapshot_free(snap);
 
@@ -748,7 +757,7 @@ int main(int argc, char **argv)
     RUN_TEST(a_query_without_a_client_goes_to_the_first_matching_group);
     RUN_TEST(a_deny_in_the_upper_group_passes_that_device_down);
     RUN_TEST(a_disabled_rule_or_group_is_skipped);
-    RUN_TEST(a_policy_entry_is_resolved_by_the_callers_resolver);
+    RUN_TEST(a_mac_entry_is_resolved_by_the_callers_device_table);
     RUN_TEST(the_snapshot_carries_a_block_groups_answer);
     RUN_TEST(the_snapshot_marks_a_dns_group);
     RUN_TEST(the_snapshot_carries_the_cloudflare_switch);

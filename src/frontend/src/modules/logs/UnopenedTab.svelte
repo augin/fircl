@@ -22,7 +22,6 @@
   import { toast } from "../../utils/events";
   import { fetcher } from "../../utils/fetcher";
   import { counted } from "../../utils/plural";
-  import { namedHosts } from "./journal";
 
   let { active = false }: { active?: boolean } = $props();
 
@@ -40,7 +39,7 @@
   });
 
   const data = $derived(autolist.data);
-  const devices = $derived(statsDevices(namedHosts(hosts.list, hosts.peers), []));
+  const devices = $derived(statsDevices(hosts.list, []));
   const groupName = $derived(knownGroups.list.find((g) => g.id === data?.group)?.name ?? "");
   const ttl = $derived(Number(settings.saved["app.dnsProxy.unmatchedTtl"] ?? 0));
   const recheck = $derived(settings.saved["app.autolist.recheck"] === true);

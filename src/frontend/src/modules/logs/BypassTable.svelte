@@ -16,7 +16,6 @@
   import { toast } from "../../utils/events";
   import { fetcher } from "../../utils/fetcher";
   import { counted } from "../../utils/plural";
-  import { namedHosts } from "./journal";
 
   let { addresses }: { addresses: AutolistAddress[] } = $props();
 
@@ -28,7 +27,7 @@
   const clock = setInterval(() => (now = Math.floor(Date.now() / 1000)), CLOCK_MS);
   onDestroy(() => clearInterval(clock));
 
-  const devices = $derived(statsDevices(namedHosts(hosts.list, hosts.peers), []));
+  const devices = $derived(statsDevices(hosts.list, []));
   const store = $derived(groupsBridge.store);
   const groups = $derived<Group[]>(store?.dataLoaded ? store.data : []);
 

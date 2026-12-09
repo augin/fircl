@@ -235,8 +235,10 @@ static firc_nflog_t *tap_fake_open(uint16_t group, uint16_t copy_range) {
 
 unsigned __real_if_nametoindex(const char *name);
 unsigned __wrap_if_nametoindex(const char *name);
+/* Tunnel devices exist for most tests; a test that needs one missing turns this off. */
+static int g_nametoindex_stub_tunnels = 1;
 unsigned __wrap_if_nametoindex(const char *name) {
-    return __real_if_nametoindex(strncmp(name, "tunvless", 8) == 0 ? "lo" : name);
+    return __real_if_nametoindex(g_nametoindex_stub_tunnels && strncmp(name, "tunvless", 8) == 0 ? "lo" : name);
 }
 
 static int g_iface_there = -1;
@@ -261,7 +263,6 @@ static firc_xt_t *app_xt(firc_fake_ipt_t *f, bool v6) {
 }
 
 static firc_dnsproxy_t *g_app_proxy;
-static firc_kn_resolvers_t *g_app_resolvers;
 static uint64_t (*g_app_mono)(void);
 static uint64_t g_now_ms;
 static uint64_t test_clock(void) { return g_now_ms; }
@@ -384,7 +385,6 @@ static bool locked_app_up_ex(locked_app_t *l, firc_loop_t *loop,
                             .router = l->router,
                             .proxy = g_app_proxy,
                             .doh = g_app_doh,
-                            .resolvers = g_app_resolvers,
                             .pool = l->pool,
                             .loop = loop,
                             .nflog_open = nflog_open,
@@ -394,7 +394,6 @@ static bool locked_app_up_ex(locked_app_t *l, firc_loop_t *loop,
     g_capture_seconds = 0;
     g_app_proxy = NULL;
     g_app_doh = NULL;
-    g_app_resolvers = NULL;
     g_app_mono = NULL;
     g_app_no_sets = false;
     g_app_no_v6 = false;
@@ -427,7 +426,6 @@ static void locked_app_down_rest(locked_app_t *l) {
     g_capture_seconds = 0;
     g_app_proxy = NULL;
     g_app_doh = NULL;
-    g_app_resolvers = NULL;
     g_app_mono = NULL;
     g_app_no_sets = false;
     g_app_no_v6 = false;
@@ -604,7 +602,7 @@ TEST a_capture_survives_the_firmware_rewriting_the_table(void) {
 
     char rule[512];
     ASSERT(tap_rule_text(&l, rule, sizeof(rule)));
-    ASSERTm("the rule captures what arrives on the LAN interface", strstr(rule, "-i br0 ") != NULL);
+    ASSERTm("the rule captures what arrives on the LAN interface", strstr(rule, "-i eth0 ") != NULL);
 
     firc_fake_ipt_reset(l.fake);
     ASSERT_FALSE(tap_chain_there(&l));
@@ -799,74 +797,6 @@ TEST a_capture_reads_both_sockets(void) {
                   journal_says(since, "recorded no real address"));
     locked_app_down(&l);
     firc_loop_destroy(loop);
-    PASS();
-}
-
-static int g_policy_calls;
-
-static bool policy_has_42(const char *policy, const firc_ip_t *client, void *ud) {
-    (void)ud;
-    g_policy_calls++;
-    return strcmp(policy, "vpn") == 0 && client->len == 4 && client->b[3] == 42;
-}
-
-static firc_group_t *policy_group(void) {
-    firc_group_t *g = make_group("media", true);
-    g->devices.allow = calloc(1, sizeof(char *));
-    if (g->devices.allow != NULL) {
-        g->devices.allow[0] = strdup("policy:vpn");
-        g->devices.n_allow = 1;
-    }
-    firc_group_add_rule(g, make_rule());
-    return g;
-}
-
-TEST a_policy_scoped_group_is_judged_with_the_daemons_resolvers(void) {
-    static const uint8_t other[] = {192, 168, 1, 43};
-
-    {
-        firc_loop_t *loop = NULL;
-        ASSERT_EQ(FIRC_OK, firc_loop_create(&loop));
-        locked_app_t l;
-        ASSERT(locked_app_up_with_loop(&l, loop));
-        ASSERT_EQ(FIRC_OK, firc_app_add_group(l.app, policy_group()));
-        ASSERT_EQ(FIRC_OK, firc_app_capture_start(l.app, 1000, NULL));
-        uint64_t since = journal_mark();
-        ASSERT(send_hello(k_client, k_real, "example.com"));
-        ASSERT(run_loop_for(loop, 300));
-        ASSERT_EQ(FIRC_OK, firc_app_capture_stop(l.app, NULL));
-        ASSERTm("the hello was read", journal_says(since, "1 packet read"));
-        ASSERT_EQ_FMTm("with no resolver the policy covers nobody", (size_t)0,
-                       bypasses_from(since, k_client), "%zu");
-        locked_app_down(&l);
-        firc_loop_destroy(loop);
-    }
-
-    {
-        firc_loop_t *loop = NULL;
-        ASSERT_EQ(FIRC_OK, firc_loop_create(&loop));
-        locked_app_t l;
-        ASSERT(locked_app_up_with_loop(&l, loop));
-        g_policy_calls = 0;
-        firc_app_set_policy_resolver(l.app, policy_has_42, NULL, NULL);
-        firc_dns_pipeline_set_policy_resolver(l.pipeline, policy_has_42, NULL, NULL);
-        ASSERT_EQ(FIRC_OK, firc_app_add_group(l.app, policy_group()));
-
-        ASSERT_EQ(FIRC_OK, firc_app_capture_start(l.app, 1000, NULL));
-        uint64_t since = journal_mark();
-        ASSERT(send_hello(k_client, k_real, "example.com"));
-        ASSERT(send_hello(other, k_real, "example.com"));
-        ASSERT(run_loop_for(loop, 300));
-        ASSERT_EQ(FIRC_OK, firc_app_capture_stop(l.app, NULL));
-        ASSERTm("both hellos were read", journal_says(since, "2 packets read"));
-        ASSERT_EQ_FMTm("the client the policy covers is the bypass", (size_t)1,
-                       bypasses_from(since, k_client), "%zu");
-        ASSERTm("and the resolver is what said so", g_policy_calls > 0);
-        ASSERT_EQ_FMTm("a client outside the policy is nobody's business here", (size_t)0,
-                       bypasses_from(since, other), "%zu");
-        locked_app_down(&l);
-        firc_loop_destroy(loop);
-    }
     PASS();
 }
 
@@ -1375,7 +1305,7 @@ TEST a_capture_logs_its_start_its_stop_and_its_summary(void) {
 
         char why[64];
         snprintf(why, sizeof(why), "the start, at level %d", (int)levels[i]);
-        ASSERTm(why, journal_says(0, "capture started: 300s on the LAN side, on br0"));
+        ASSERTm(why, journal_says(0, "capture started: 300s on the LAN side, on eth0"));
         snprintf(why, sizeof(why), "the stop, at level %d", (int)levels[i]);
         ASSERTm(why, journal_says(0, "capture stopped"));
         snprintf(why, sizeof(why), "the summary, at level %d", (int)levels[i]);
@@ -1692,7 +1622,7 @@ TEST a_group_that_fails_to_activate_leaves_the_snapshot_serving(void) {
     const firc_ruleset_snapshot_t *snap = firc_dns_pipeline_snapshot(l.pipeline);
     ASSERTm("fixture: the first group's name is served",
             snap != NULL &&
-            firc_ruleset_snapshot_owner(snap, "keep.example", NULL, NULL, NULL, NULL, NULL) != NULL);
+            firc_ruleset_snapshot_owner(snap, "keep.example", NULL, NULL, NULL, NULL) != NULL);
 
     fake_rtnl_fail_next_of(l.kernel, RTM_NEWRULE, EPERM);
     ASSERT(firc_app_add_group(l.app, activation_group(2, "other.example", NULL, NULL)) != FIRC_OK);
@@ -1702,7 +1632,7 @@ TEST a_group_that_fails_to_activate_leaves_the_snapshot_serving(void) {
     snap = firc_dns_pipeline_snapshot(l.pipeline);
     ASSERTm("the pipeline still has a snapshot", snap != NULL);
     const firc_group_snapshot_t *owner =
-        firc_ruleset_snapshot_owner(snap, "keep.example", NULL, NULL, NULL, NULL, NULL);
+        firc_ruleset_snapshot_owner(snap, "keep.example", NULL, NULL, NULL, NULL);
     ASSERTm("and the first group still owns its name", owner != NULL);
     locked_app_down(&l);
     PASS();
@@ -1725,10 +1655,10 @@ TEST a_group_without_an_interface_keeps_its_devices_in_the_view(void) {
     const firc_ruleset_snapshot_t *snap = firc_dns_pipeline_snapshot(l.pipeline);
     const firc_ip_t headset = {{192, 168, 1, 5}, 4}, phone = {{192, 168, 1, 9}, 4};
     const firc_group_snapshot_t *g =
-        firc_ruleset_snapshot_owner(snap, "a.example", &headset, NULL, NULL, NULL, NULL);
+        firc_ruleset_snapshot_owner(snap, "a.example", &headset, NULL, NULL, NULL);
     ASSERTm("the headset stays with its group, which routes nothing",
             g != NULL && firc_id_equal(g->id, (firc_id_t){{1, 1, 1, 1}}));
-    g = firc_ruleset_snapshot_owner(snap, "a.example", &phone, NULL, NULL, NULL, NULL);
+    g = firc_ruleset_snapshot_owner(snap, "a.example", &phone, NULL, NULL, NULL);
     ASSERT(g != NULL && firc_id_equal(g->id, (firc_id_t){{2, 2, 2, 2}}));
     locked_app_down(&l);
     PASS();
@@ -1753,7 +1683,7 @@ TEST a_replace_whose_activation_fails_frees_lists_after_the_release(void) {
     const firc_ruleset_snapshot_t *snap = firc_dns_pipeline_snapshot(l.pipeline);
     ASSERTm("fixture: the list's name is served",
             snap != NULL &&
-            firc_ruleset_snapshot_owner(snap, "a.ads.example.com", NULL, NULL, NULL, NULL, NULL) != NULL);
+            firc_ruleset_snapshot_owner(snap, "a.ads.example.com", NULL, NULL, NULL, NULL) != NULL);
 
     firc_group_t *arrival = activation_group(1, NULL, "http://127.0.0.1:1/l", "x.invalid");
     arrival->lists[0]->id = (firc_ruleset_group(rs))->lists[0]->id;
@@ -1772,8 +1702,8 @@ TEST a_replace_whose_activation_fails_frees_lists_after_the_release(void) {
     ASSERT_EQm("its stream was not ended: the list is still there", 0, g_ended_calls);
     snap = firc_dns_pipeline_snapshot(l.pipeline);
     ASSERTm("the pipeline has a snapshot", snap != NULL);
-    ASSERT_EQ(NULL, firc_ruleset_snapshot_owner(snap, "a.ads.example.com", NULL, NULL, NULL, NULL, NULL));
-    ASSERT(firc_ruleset_snapshot_owner(snap, "keep.example", NULL, NULL, NULL, NULL, NULL) != NULL);
+    ASSERT_EQ(NULL, firc_ruleset_snapshot_owner(snap, "a.ads.example.com", NULL, NULL, NULL, NULL));
+    ASSERT(firc_ruleset_snapshot_owner(snap, "keep.example", NULL, NULL, NULL, NULL) != NULL);
     firc_app_set_sync_listener(l.app, NULL, NULL);
     locked_app_down(&l);
     PASS();
@@ -3065,48 +2995,6 @@ TEST the_app_publishes_a_route_per_group(void) {
 }
 
 /* Catches: a firmware resolver inside the fake pool becoming a group's route instead of being dropped. */
-TEST a_firmware_resolver_inside_the_pool_is_dropped(void) {
-    firc_fakeip_cfg_t c = {0};
-    c.v4.base.len = 4; c.v4.base.b[0] = 198; c.v4.base.b[1] = 18; c.v4.pool_cidr = 15; c.v4.chunk_cidr = 24;
-    c.v6.base.len = 16; c.v6.base.b[0] = 0xfd; c.v6.base.b[1] = 0x37; c.v6.pool_cidr = 48; c.v6.chunk_cidr = 64;
-    c.max_names = 64; c.idle_secs = 86400; c.clamp_secs = 300;
-    firc_fakeip_t *pool = NULL;
-    ASSERT_EQ(FIRC_OK, firc_fakeip_new(&c, &pool));
-
-    firc_kn_iface_resolvers_t *items = calloc(1, sizeof(*items));
-    ASSERT(items != NULL);
-    snprintf(items[0].iface, sizeof(items[0].iface), "%s", "eth0");
-    ASSERT_EQ(FIRC_RESOLVER_ADDR_OK, firc_resolver_addr_parse("198.18.0.1", &items[0].servers[0]));
-    ASSERT_EQ(FIRC_RESOLVER_ADDR_OK, firc_resolver_addr_parse("9.9.9.9", &items[0].servers[1]));
-    items[0].n = 2;
-    firc_kn_resolver_map_t m = {.items = items, .n = 1};
-    firc_kn_resolvers_t *resolvers = firc_kn_resolvers_start(NULL, 30, NULL, NULL);
-    ASSERT(resolvers != NULL);
-    firc_kn_resolvers_swap(resolvers, &m);
-
-    firc_config_t cfg;
-    firc_config_init_defaults(&cfg);
-    firc_resolve_router_t *router = firc_resolve_router_new(NULL);
-    firc_app_deps_t deps = {.cfg = &cfg, .router = router, .resolvers = resolvers, .pool = pool};
-    firc_app_t *app = firc_app_create(&deps);
-
-    firc_group_t *g = make_group("g", true);
-    firc_id_t gid = g->id;
-    ASSERT_EQ(FIRC_OK, firc_app_add_group(app, g));
-
-    firc_resolve_route_t r;
-    ASSERT(firc_resolve_router_route(router, gid, &r));
-    ASSERT_EQ(FIRC_RESOLVE_SOURCE_FIRMWARE, r.source);
-    ASSERT_EQ_FMTm("the pool address must not survive the filter", (size_t)1, r.n_servers, "%zu");
-    ASSERT_EQ(9, r.servers[0].ip.b[0]);
-
-    firc_app_destroy(app);
-    firc_resolve_router_free(router);
-    firc_kn_resolvers_stop(resolvers);
-    firc_fakeip_free(pool);
-    firc_config_clear(&cfg);
-    PASS();
-}
 
 /* Catches: a route given the bare mark field without the handled bit, or a constant v6_route. */
 TEST a_running_group_s_route_carries_its_real_mark_and_v6_route(void) {
@@ -3592,7 +3480,7 @@ TEST a_groups_guard_comes_and_goes_with_its_chains(void) {
 
 static const firc_group_snapshot_t *view_owner(locked_app_t *l, const char *name) {
     const firc_ruleset_snapshot_t *snap = firc_dns_pipeline_snapshot(l->pipeline);
-    return snap != NULL ? firc_ruleset_snapshot_owner(snap, name, NULL, NULL, NULL, NULL, NULL) : NULL;
+    return snap != NULL ? firc_ruleset_snapshot_owner(snap, name, NULL, NULL, NULL, NULL) : NULL;
 }
 
 static size_t log_len(locked_app_t *l) {
@@ -7998,24 +7886,16 @@ TEST a_rules_put_without_a_v6_prefix_flushes_its_flows_after_the_pass(void) {
     PASS();
 }
 
-static uint32_t g_stub_mark;
-static bool stub_mark(const char *policy, uint32_t *mark, void *ud) {
-    (void)ud;
-    if (strcmp(policy, "Kids") == 0 && g_stub_mark != 0) { *mark = g_stub_mark; return true; }
-    if (strcmp(policy, "Guests") == 0) { *mark = 0x0ffffaadu; return true; }
-    return false;
-}
+static bool g_kids_host;
 static firc_err_t stub_hosts(const firc_ip_t *net, uint8_t prefix, bool deny, firc_devsel_addr_fn cb, void *cb_ud,
                              void *ud) {
-    (void)net; (void)prefix; (void)deny; (void)cb; (void)cb_ud; (void)ud;
-    return FIRC_OK;
-}
-static bool g_kids_host;
-static firc_err_t stub_policy_hosts(const char *policy, bool deny, firc_devsel_addr_fn cb, void *cb_ud, void *ud) {
-    (void)ud;
-    (void)deny;
-    firc_ip_t h = {{192, 168, 1, 40}, 4};
-    if (strcmp(policy, "Kids") == 0 && g_kids_host) { cb(&h, cb_ud); }
+    (void)deny; (void)ud;
+    /* The device behind 10.0.0.0/24 has one more address once the table knows it. */
+    static const uint8_t want[4] = {10, 0, 0, 0};
+    if (g_kids_host && prefix == 24 && net->len == 4 && memcmp(net->b, want, 4) == 0) {
+        firc_ip_t h = {{192, 168, 1, 40}, 4};
+        cb(&h, cb_ud);
+    }
     return FIRC_OK;
 }
 
@@ -8050,12 +7930,11 @@ TEST a_selector_group_s_chunk_jumps_to_its_devices_chain(void) {
     locked_app_t l;
     ASSERT(locked_app_up(&l));
     fake_rtnl_set_link_flags(l.kernel, 0x1 | 0x10);
-    g_stub_mark = 0x0ffffaabu;
-    firc_app_set_device_lookup(l.app, stub_mark, stub_hosts, stub_policy_hosts, NULL, NULL);
+    firc_app_set_device_lookup(l.app, stub_hosts, NULL);
     firc_app_set_running(l.app, true);
     firc_id_t gid = {{1, 1, 1, 1}};
-    char kids[] = "policy:Kids";
-    char *allow[] = {kids};
+    char mac[] = "mac:aa:bb:cc:dd:ee:ff";
+    char *allow[] = {mac};
     ASSERT_EQ(FIRC_OK, firc_app_add_group(l.app, selector_group(1, allow, 1, NULL, 0)));
     firc_ip_t fake;
     uint64_t started = firc_app_nf_passes_for_test(l.app);
@@ -8066,8 +7945,7 @@ TEST a_selector_group_s_chunk_jumps_to_its_devices_chain(void) {
     devices_chain_of(&l, gid, dchain, sizeof(dchain));
     snprintf(jump, sizeof(jump), "-j %s", dchain);
     ASSERTm("the chunk jumps", mangle_has(&l, chain, jump));
-    ASSERTm("the policy's mark, masked", mangle_has(&l, dchain, "-m mark --mark 0xf00faab/0xbf00ffff -j MARK"));
-    g_stub_mark = 0;
+    ASSERTm("the device's MAC", mangle_has(&l, dchain, "-m mac --mac-source AA:BB:CC:DD:EE:FF -j MARK"));
     locked_app_down(&l);
     PASS();
 }
@@ -8138,79 +8016,17 @@ TEST a_selector_emptied_returns_its_subnet_rule_to_a_mark(void) {
     PASS();
 }
 
-/* Binds the policy "Guests" to the segment 10.99.0.0/24. */
-static firc_err_t stub_policy_nets(const char *policy, bool deny, firc_devsel_net_fn cb, void *cb_ud, void *ud) {
-    (void)ud;
-    (void)deny;
-    firc_ip_t net = {{10, 99, 0, 0}, 4};
-    if (strcmp(policy, "Guests") == 0) { cb(&net, 24, cb_ud); }
-    return FIRC_OK;
-}
-
-/* Catches: a deny policy's segment missing from the devices chain, which then carries the mark alone. */
-TEST a_policy_s_segment_reaches_the_devices_chain(void) {
-    locked_app_t l;
-    ASSERT(locked_app_up(&l));
-    fake_rtnl_set_link_flags(l.kernel, 0x1 | 0x10);
-    firc_app_set_device_lookup(l.app, stub_mark, stub_hosts, stub_policy_hosts, stub_policy_nets, NULL);
-    firc_app_set_running(l.app, true);
-    firc_id_t gid = {{1, 1, 1, 1}};
-    char guests[] = "policy:Guests";
-    char *deny[] = {guests};
-    ASSERT_EQ(FIRC_OK, firc_app_add_group(l.app, selector_group(1, NULL, 0, deny, 1)));
-    ASSERT(first_pass_done(&l));
-    char dchain[64];
-    devices_chain_of(&l, gid, dchain, sizeof(dchain));
-    ASSERTm("the mark", mangle_has(&l, dchain, "-m mark --mark 0xf00faad/0xbf00ffff -j RETURN"));
-    ASSERTm("the segment", mangle_has(&l, dchain, "-s 10.99.0.0/24 -j RETURN"));
-    locked_app_down(&l);
-    PASS();
-}
-
-/* Catches: a moved policy mark not re-rendered or not written, or its lost allow source not flushed. */
-TEST a_changed_policy_mark_is_rewritten_by_the_next_pass(void) {
-    locked_app_t l;
-    ASSERT(locked_app_up(&l));
-    fake_rtnl_set_link_flags(l.kernel, 0x1 | 0x10);
-    g_stub_mark = 0x0ffffaabu;
-    firc_app_set_device_lookup(l.app, stub_mark, stub_hosts, stub_policy_hosts, NULL, NULL);
-    firc_app_set_running(l.app, true);
-    firc_id_t gid = {{1, 1, 1, 1}};
-    char kids[] = "policy:Kids";
-    char *allow[] = {kids};
-    ASSERT_EQ(FIRC_OK, firc_app_add_group(l.app, selector_group(1, allow, 1, NULL, 0)));
-    ASSERT(first_pass_done(&l));
-    const uint8_t real[4] = {93, 184, 216, 34};
-    fake_ct_add(l.ctk, AF_INET, k_flow_src, k_flow_dst, real, field_of(&l, 1) | FIRC_MARK_HANDLED);
-    char dchain[64];
-    devices_chain_of(&l, gid, dchain, sizeof(dchain));
-    ASSERT(mangle_has(&l, dchain, "0xf00faab/0xbf00ffff"));
-
-    g_stub_mark = 0x0ffffaadu;
-    uint64_t started = firc_app_nf_passes_for_test(l.app);
-    firc_app_devices_changed(l.app);
-    ASSERT(wait_written_after(&l, started));
-    ASSERTm("the new mark", mangle_has(&l, dchain, "0xf00faad/0xbf00ffff"));
-    ASSERT_FALSEm("and not the old", mangle_has(&l, dchain, "0xf00faab/0xbf00ffff"));
-    ASSERTm("the chunk flow was reset", fake_ct_deleted(l.ctk, real, 4));
-    ASSERT_EQ_FMT((size_t)0, fake_ct_remaining(l.ctk), "%zu");
-    g_stub_mark = 0;
-    locked_app_down(&l);
-    PASS();
-}
-
 /* Catches: an unchanged render asking for a pass or the lock, or a moved chain asking for 0 or 2. */
 TEST a_table_change_that_renders_the_same_asks_for_no_pass(void) {
     locked_app_t l;
     ASSERT(locked_app_up(&l));
     fake_rtnl_set_link_flags(l.kernel, 0x1 | 0x10);
-    g_stub_mark = 0x0ffffaabu;
     g_kids_host = false;
-    firc_app_set_device_lookup(l.app, stub_mark, stub_hosts, stub_policy_hosts, NULL, NULL);
+    firc_app_set_device_lookup(l.app, stub_hosts, NULL);
     firc_app_set_running(l.app, true);
-    char kids[] = "policy:Kids", mac[] = "mac:aa:bb:cc:dd:ee:ff";
-    char *by_policy[] = {kids}, *by_mac[] = {mac};
-    ASSERT_EQ(FIRC_OK, firc_app_add_group(l.app, selector_group(1, by_policy, 1, NULL, 0)));
+    char net[] = "10.0.0.0/24", mac[] = "mac:aa:bb:cc:dd:ee:ff";
+    char *by_net[] = {net}, *by_mac[] = {mac};
+    ASSERT_EQ(FIRC_OK, firc_app_add_group(l.app, selector_group(1, by_net, 1, NULL, 0)));
     ASSERT_EQ(FIRC_OK, firc_app_add_group(l.app, selector_group(2, by_mac, 1, NULL, 0)));
     ASSERT(first_pass_done(&l));
 
@@ -8237,7 +8053,6 @@ TEST a_table_change_that_renders_the_same_asks_for_no_pass(void) {
     firc_app_nf_leave(l.app);
     ASSERT_EQ_FMTm("one chain moved, one pass asked", (unsigned long long)(before + 1), (unsigned long long)moved,
                    "%llu");
-    g_stub_mark = 0;
     g_kids_host = false;
     locked_app_down(&l);
     PASS();
@@ -8488,34 +8303,6 @@ TEST a_narrowing_edit_that_moves_the_interface_resets_every_flow(void) {
 }
 
 /* Catches: a policy entry not writing its hosts, or a re-render keeping a host that left. */
-TEST a_host_that_leaves_a_policy_leaves_the_chain_after_the_next_map(void) {
-    locked_app_t l;
-    ASSERT(locked_app_up(&l));
-    fake_rtnl_set_link_flags(l.kernel, 0x1 | 0x10);
-    g_stub_mark = 0x0ffffaabu;
-    g_kids_host = true;
-    firc_app_set_device_lookup(l.app, stub_mark, stub_hosts, stub_policy_hosts, NULL, NULL);
-    firc_app_set_running(l.app, true);
-    firc_id_t gid = {{1, 1, 1, 1}};
-    char kids[] = "policy:Kids";
-    char *allow[] = {kids};
-    ASSERT_EQ(FIRC_OK, firc_app_add_group(l.app, selector_group(1, allow, 1, NULL, 0)));
-    ASSERT(first_pass_done(&l));
-    char dchain[64];
-    devices_chain_of(&l, gid, dchain, sizeof(dchain));
-    ASSERTm("the host is in the chain", mangle_has(&l, dchain, "-s 192.168.1.40/32 -j MARK"));
-
-    g_kids_host = false;
-    uint64_t started = firc_app_nf_passes_for_test(l.app);
-    firc_app_devices_changed(l.app);
-    ASSERT(wait_written_after(&l, started));
-    ASSERT_FALSEm("and out of it after the next map", mangle_has(&l, dchain, "192.168.1.40"));
-    ASSERTm("the mark rule stays", mangle_has(&l, dchain, "0xf00faab/0xbf00ffff"));
-    g_stub_mark = 0;
-    g_kids_host = false;
-    locked_app_down(&l);
-    PASS();
-}
 
 static bool mangle_rules_are(locked_app_t *l, const char *chain, char want[][128], size_t n_want) {
     firc_app_nf_enter(l->app);
@@ -8536,22 +8323,21 @@ TEST a_mixed_selector_writes_its_rules_in_order(void) {
     locked_app_t l;
     ASSERT(locked_app_up(&l));
     fake_rtnl_set_link_flags(l.kernel, 0x1 | 0x10);
-    g_stub_mark = 0x0ffffaabu;
     g_kids_host = true;
-    firc_app_set_device_lookup(l.app, stub_mark, stub_hosts, stub_policy_hosts, NULL, NULL);
+    firc_app_set_device_lookup(l.app, stub_hosts, NULL);
     firc_app_set_running(l.app, true);
     firc_id_t gid = {{1, 1, 1, 1}};
-    char kids[] = "policy:Kids", mac[] = "mac:aa:bb:cc:dd:ee:ff", a1[] = "10.0.0.1";
-    char guests[] = "policy:Guests", a9[] = "10.0.0.9";
-    char *allow[] = {kids, mac, a1}, *deny[] = {guests, a9};
+    char net[] = "10.0.0.0/24", mac[] = "mac:aa:bb:cc:dd:ee:ff", a1[] = "10.0.0.1";
+    char seg[] = "10.99.0.0/24", a9[] = "10.0.0.9";
+    char *allow[] = {net, mac, a1}, *deny[] = {seg, a9};
     ASSERT_EQ(FIRC_OK, firc_app_add_group(l.app, selector_group(1, allow, 3, deny, 2)));
     ASSERT(first_pass_done(&l));
     char m[48];
     snprintf(m, sizeof(m), "0x%x/0x40ff0000", FIRC_MARK_HANDLED | field_of(&l, 1));
     char want[7][128];
-    snprintf(want[0], 128, "-m mark --mark 0xf00faad/0xbf00ffff -j RETURN");
+    snprintf(want[0], 128, "-s 10.99.0.0/24 -j RETURN");
     snprintf(want[1], 128, "-s 10.0.0.9/32 -j RETURN");
-    snprintf(want[2], 128, "-m mark --mark 0xf00faab/0xbf00ffff -j MARK --set-xmark %s", m);
+    snprintf(want[2], 128, "-s 10.0.0.0/24 -j MARK --set-xmark %s", m);
     snprintf(want[3], 128, "-s 192.168.1.40/32 -j MARK --set-xmark %s", m);
     snprintf(want[4], 128, "-m mac --mac-source AA:BB:CC:DD:EE:FF -j MARK --set-xmark %s", m);
     snprintf(want[5], 128, "-s 10.0.0.1/32 -j MARK --set-xmark %s", m);
@@ -8559,13 +8345,11 @@ TEST a_mixed_selector_writes_its_rules_in_order(void) {
     char dchain[64];
     devices_chain_of(&l, gid, dchain, sizeof(dchain));
     ASSERT(mangle_rules_are(&l, dchain, want, 7));
-    g_stub_mark = 0;
     g_kids_host = false;
     locked_app_down(&l);
     PASS();
 }
 
-/* Catches: a Save, unlike an update, keeping an emptied selector's devices chain. */
 TEST a_save_that_empties_a_selector_loses_its_devices_chain(void) {
     locked_app_t l;
     ASSERT(locked_app_up(&l));
@@ -8638,163 +8422,9 @@ TEST a_group_given_a_selector_and_then_deleted_leaves_nothing(void) {
     PASS();
 }
 
-/* Catches: the startup rendering the devices chain without the lookup the app is handed later. */
-TEST a_startup_after_the_lookup_writes_a_deny_policy_on_its_first_pass(void) {
-    locked_app_t l;
-    ASSERT(locked_app_up_no_committer(&l));
-    fake_rtnl_set_link_flags(l.kernel, 0x1 | 0x10);
-    firc_id_t gid = {{1, 1, 1, 1}};
-    char guests[] = "policy:Guests";
-    char *deny[] = {guests};
-    ASSERT_EQ(FIRC_OK, firc_app_add_group(l.app, selector_group(1, NULL, 0, deny, 1)));
-    firc_app_set_device_lookup(l.app, stub_mark, stub_hosts, stub_policy_hosts, NULL, NULL);
-    ASSERT_EQ(FIRC_OK, firc_app_start_groups(l.app, NULL));
-    ASSERT_EQ(FIRC_OK, firc_app_start_netfilter_committer(l.app));
-    firc_app_pool_changed(l.app);
-    ASSERT(wait_written_after(&l, 0));
-    char dchain[64];
-    devices_chain_of(&l, gid, dchain, sizeof(dchain));
-    ASSERTm("the deny policy's RETURN", mangle_has(&l, dchain, "-m mark --mark 0xf00faad/0xbf00ffff -j RETURN"));
-    locked_app_down(&l);
-    PASS();
-}
-
 static bool both_flows_reset(locked_app_t *l) {
     return fake_ct_deleted(l->ctk, k_chunk_reply, 4) && fake_ct_deleted(l->ctk, k_subnet_dst, 4) &&
            fake_ct_deletes(l->ctk) == 2 && strangers_kept(l);
-}
-
-/* Catches: a host joining a denied policy keeping its chunk flows or its subnet flows. */
-TEST a_host_joining_a_denied_policy_resets_its_flows(void) {
-    locked_app_t l;
-    ASSERT(locked_app_up(&l));
-    fake_rtnl_set_link_flags(l.kernel, 0x1 | 0x10);
-    g_stub_mark = 0;
-    g_kids_host = false;
-    firc_app_set_device_lookup(l.app, stub_mark, stub_hosts, stub_policy_hosts, NULL, NULL);
-    firc_app_set_running(l.app, true);
-    firc_id_t gid = {{1, 1, 1, 1}};
-    char kids[] = "policy:Kids";
-    char *deny[] = {kids};
-    ASSERT_EQ(FIRC_OK, firc_app_add_group(l.app, selector_group(1, NULL, 0, deny, 1)));
-    ASSERT(first_pass_done(&l));
-    plant_group_flows(&l, 1);
-    char dchain[64];
-    devices_chain_of(&l, gid, dchain, sizeof(dchain));
-    ASSERT_FALSEm("fixture: the host is not denied yet", mangle_has(&l, dchain, "192.168.1.40"));
-
-    g_kids_host = true;
-    uint64_t started = firc_app_nf_passes_for_test(l.app);
-    firc_app_devices_changed(l.app);
-    ASSERT(wait_written_after(&l, started));
-    ASSERTm("the host is denied", mangle_has(&l, dchain, "-s 192.168.1.40/32 -j RETURN"));
-    ASSERTm("the chunk flow and the subnet flow reset", both_flows_reset(&l));
-    g_kids_host = false;
-    locked_app_down(&l);
-    PASS();
-}
-
-/* Catches: a host joining an allowed policy taken for a narrowing, flushing its flows. */
-TEST a_host_joining_an_allowed_policy_resets_nothing(void) {
-    locked_app_t l;
-    ASSERT(locked_app_up(&l));
-    fake_rtnl_set_link_flags(l.kernel, 0x1 | 0x10);
-    g_stub_mark = 0x0ffffaabu;
-    g_kids_host = false;
-    firc_app_set_device_lookup(l.app, stub_mark, stub_hosts, stub_policy_hosts, NULL, NULL);
-    firc_app_set_running(l.app, true);
-    firc_id_t gid = {{1, 1, 1, 1}};
-    char kids[] = "policy:Kids";
-    char *allow[] = {kids};
-    ASSERT_EQ(FIRC_OK, firc_app_add_group(l.app, selector_group(1, allow, 1, NULL, 0)));
-    ASSERT(first_pass_done(&l));
-    plant_group_flows(&l, 1);
-
-    g_kids_host = true;
-    uint64_t started = firc_app_nf_passes_for_test(l.app);
-    firc_app_devices_changed(l.app);
-    ASSERT(wait_written_after(&l, started));
-    char dchain[64];
-    devices_chain_of(&l, gid, dchain, sizeof(dchain));
-    ASSERTm("the pass wrote the host", mangle_has(&l, dchain, "-s 192.168.1.40/32 -j MARK"));
-    ASSERT_EQ_FMT((size_t)0, fake_ct_deletes(l.ctk), "%zu");
-    ASSERT_EQ_FMT((size_t)4, fake_ct_remaining(l.ctk), "%zu");
-    g_stub_mark = 0;
-    g_kids_host = false;
-    locked_app_down(&l);
-    PASS();
-}
-
-static bool g_map_in;
-static bool boot_mark(const char *policy, uint32_t *mark, void *ud) {
-    (void)ud;
-    if (g_map_in && strcmp(policy, "Guests") == 0) { *mark = 0x0ffffaadu; return true; }
-    return false;
-}
-
-static bool boot_read(void *ud) {
-    (void)ud;
-    return g_map_in;
-}
-
-static bool boot_deny_guests(locked_app_t *l, char *dchain, size_t cap) {
-    g_map_in = false;
-    if (!locked_app_up_no_committer(l)) { return false; }
-    fake_rtnl_set_link_flags(l->kernel, 0x1 | 0x10);
-    char guests[] = "policy:Guests";
-    char *deny[] = {guests};
-    firc_group_t *g = selector_group(1, NULL, 0, deny, 1);
-    if (firc_group_add_rule(g, edit_rule(FIRC_RULE_SUBNET, "10.0.0.0/8")) != FIRC_OK ||
-        firc_app_add_group(l->app, g) != FIRC_OK) {
-        return false;
-    }
-    firc_app_set_device_lookup(l->app, boot_mark, stub_hosts, stub_policy_hosts, NULL, NULL);
-    firc_app_set_policies_read(l->app, boot_read);
-    if (firc_app_start_groups(l->app, NULL) != FIRC_OK || firc_app_start_netfilter_committer(l->app) != FIRC_OK) {
-        return false;
-    }
-    firc_app_pool_changed(l->app);
-    devices_chain_of(l, (firc_id_t){{1, 1, 1, 1}}, dchain, cap);
-    return first_pass_done(l);
-}
-
-/* Catches: a deny-policy group marking every device before the first map is read, in its chunk or subnet path. */
-TEST before_the_first_map_a_deny_policy_group_marks_nobody(void) {
-    locked_app_t l;
-    char dchain[64];
-    ASSERT(boot_deny_guests(&l, dchain, sizeof(dchain)));
-    ASSERTm("the chain is there", mangle_has(&l, dchain, "-j CONNMARK --save-mark"));
-    ASSERT_FALSEm("no unconditional MARK before the map", mangle_has(&l, dchain, "-j MARK"));
-
-    g_map_in = true;
-    uint64_t started = firc_app_nf_passes_for_test(l.app);
-    firc_app_devices_changed(l.app);
-    ASSERT(wait_written_after(&l, started));
-    ASSERTm("the deny's mark", mangle_has(&l, dchain, "-m mark --mark 0xf00faad/0xbf00ffff -j RETURN"));
-    ASSERTm("everyone else is marked", mangle_has(&l, dchain, "-j MARK --set-xmark"));
-    g_map_in = false;
-    locked_app_down(&l);
-    PASS();
-}
-
-/* Catches: the first map after a start counted as a narrowing, resetting every chunk and subnet flow at each start. */
-TEST the_first_map_after_start_resets_no_flows(void) {
-    locked_app_t l;
-    char dchain[64];
-    ASSERT(boot_deny_guests(&l, dchain, sizeof(dchain)));
-    plant_group_flows(&l, 1);
-
-    g_map_in = true;
-    uint64_t started = firc_app_nf_passes_for_test(l.app);
-    firc_app_devices_changed(l.app);
-    ASSERT(wait_written_after(&l, started));
-    ASSERTm("fixture: the map reached the chain",
-            mangle_has(&l, dchain, "-m mark --mark 0xf00faad/0xbf00ffff -j RETURN"));
-    ASSERT_EQ_FMT((size_t)0, fake_ct_deletes(l.ctk), "%zu");
-    ASSERT_EQ_FMT((size_t)4, fake_ct_remaining(l.ctk), "%zu");
-    g_map_in = false;
-    locked_app_down(&l);
-    PASS();
 }
 
 /* Whether a sync (`how` 0), update (1) or Save (2) that renders first still counts as a narrowing. */
@@ -8802,13 +8432,12 @@ static bool narrowed_by(unsigned how) {
     locked_app_t l;
     if (!locked_app_up(&l)) { return false; }
     fake_rtnl_set_link_flags(l.kernel, 0x1 | 0x10);
-    g_stub_mark = 0;
     g_kids_host = false;
-    firc_app_set_device_lookup(l.app, stub_mark, stub_hosts, stub_policy_hosts, NULL, NULL);
+    firc_app_set_device_lookup(l.app, stub_hosts, NULL);
     firc_app_set_running(l.app, true);
     firc_id_t gid = {{1, 1, 1, 1}};
-    char kids[] = "policy:Kids";
-    char *deny[] = {kids};
+    char net[] = "10.0.0.0/24";
+    char *deny[] = {net};
     bool ok = firc_app_add_group(l.app, selector_group(1, NULL, 0, deny, 1)) == FIRC_OK && first_pass_done(&l);
     if (ok) {
         plant_group_flows(&l, 1);
@@ -8849,13 +8478,12 @@ TEST a_sync_of_an_unchanged_selector_keeps_its_chunk_flows(void) {
     locked_app_t l;
     ASSERT(locked_app_up(&l));
     fake_rtnl_set_link_flags(l.kernel, 0x1 | 0x10);
-    g_stub_mark = 0;
     g_kids_host = true;
-    firc_app_set_device_lookup(l.app, stub_mark, stub_hosts, stub_policy_hosts, NULL, NULL);
+    firc_app_set_device_lookup(l.app, stub_hosts, NULL);
     firc_app_set_running(l.app, true);
     firc_id_t gid = {{1, 1, 1, 1}};
-    char kids[] = "policy:Kids";
-    char *deny[] = {kids};
+    char net[] = "10.0.0.0/24";
+    char *deny[] = {net};
     ASSERT_EQ(FIRC_OK, firc_app_add_group(l.app, selector_group(1, NULL, 0, deny, 1)));
     ASSERT(first_pass_done(&l));
     plant_group_flows(&l, 1);
@@ -8885,7 +8513,7 @@ TEST a_sync_whose_devices_render_fails_still_writes_its_subnets(void) {
     ASSERT(locked_app_up(&l));
     fake_rtnl_set_link_flags(l.kernel, 0x1 | 0x10);
     g_hosts_fail = false;
-    firc_app_set_device_lookup(l.app, stub_mark, failing_hosts, stub_policy_hosts, NULL, NULL);
+    firc_app_set_device_lookup(l.app, failing_hosts, NULL);
     firc_app_set_running(l.app, true);
     firc_id_t gid = {{1, 1, 1, 1}};
     char *allow[] = {k_dev_a};
@@ -9377,17 +9005,19 @@ TEST a_foreign_opkgtun_gets_no_cross_flag(void) {
 TEST a_start_names_the_tunnels_before_the_groups(void) {
     locked_app_t l;
     ASSERT(locked_app_up_no_committer(&l));
-    ASSERT_EQ(FIRC_OK, firc_app_add_group(l.app, tunnel_group(1, "a.example", "opkgtun2")));
-    ASSERT_EQ(FIRC_OK, firc_app_add_group(l.app, tunnel_group(2, "b.example", "opkgtun9")));
+    ASSERT_EQ(FIRC_OK, firc_app_add_group(l.app, tunnel_group(1, "a.example", "tunvless2")));
+    ASSERT_EQ(FIRC_OK, firc_app_add_group(l.app, tunnel_group(2, "b.example", "tunvless9")));
     firc_tunnel_t t;
     memset(&t, 0, sizeof t);
-    snprintf(t.device, sizeof t.device, "opkgtun2");
+    snprintf(t.device, sizeof t.device, "tunvless2");
     const firc_tunnels_t ts = {.t = &t, .n = 1};
     uint64_t mark = journal_mark();
+    g_nametoindex_stub_tunnels = 0;
     ASSERT_EQ(FIRC_OK, firc_app_start_groups(l.app, &ts));
-    ASSERT_EQ_FMT((size_t)1, journal_count_at(mark, FIRC_LOG_INFO, "interface opkgtun2 not found"), "%zu");
-    ASSERT_EQ_FMT((size_t)0, journal_count_at(mark, FIRC_LOG_WARN, "interface opkgtun2 not found"), "%zu");
-    ASSERT_EQ_FMT((size_t)1, journal_count_at(mark, FIRC_LOG_WARN, "interface opkgtun9 not found"), "%zu");
+    g_nametoindex_stub_tunnels = 1;
+    ASSERT_EQ_FMT((size_t)1, journal_count_at(mark, FIRC_LOG_INFO, "interface tunvless2 not found"), "%zu");
+    ASSERT_EQ_FMT((size_t)0, journal_count_at(mark, FIRC_LOG_WARN, "interface tunvless2 not found"), "%zu");
+    ASSERT_EQ_FMT((size_t)1, journal_count_at(mark, FIRC_LOG_WARN, "interface tunvless9 not found"), "%zu");
     locked_app_down(&l);
     PASS();
 }
@@ -10054,13 +9684,12 @@ TEST a_narrowed_selector_closes_chunks_and_subnets(void) {
     close_rec_t rec;
     ASSERT(locked_app_up(&l));
     fake_rtnl_set_link_flags(l.kernel, 0x1 | 0x10);
-    g_stub_mark = 0;
     g_kids_host = false;
-    firc_app_set_device_lookup(l.app, stub_mark, stub_hosts, stub_policy_hosts, NULL, NULL);
+    firc_app_set_device_lookup(l.app, stub_hosts, NULL);
     firc_app_set_running(l.app, true);
     attach_close(&l, &rec);
-    char kids[] = "policy:Kids";
-    char *deny[] = {kids};
+    char net[] = "10.0.0.0/24";
+    char *deny[] = {net};
     firc_group_t *g = selector_group(1, NULL, 0, deny, 1);
     free(g->iface);
     g->iface = strdup("tunvless3");
@@ -10475,14 +10104,13 @@ TEST a_narrowed_tunnel_groups_flush_is_paid_on_its_ack(void) {
     g_app_mono = test_clock;
     ASSERT(locked_app_up(&l));
     fake_rtnl_set_link_flags(l.kernel, 0x1 | 0x10);
-    g_stub_mark = 0;
     g_kids_host = false;
-    firc_app_set_device_lookup(l.app, stub_mark, stub_hosts, stub_policy_hosts, NULL, NULL);
+    firc_app_set_device_lookup(l.app, stub_hosts, NULL);
     firc_app_set_running(l.app, true);
     attach_close(&l, &rec);
     rec.sent = 1;
-    char kids[] = "policy:Kids";
-    char *deny[] = {kids};
+    char net[] = "10.0.0.0/24";
+    char *deny[] = {net};
     firc_group_t *g = selector_group(1, NULL, 0, deny, 1);
     free(g->iface);
     g->iface = strdup("tunvless3");
@@ -10744,13 +10372,12 @@ TEST a_narrowing_sync_that_also_drops_a_subnet_closes_that_subnet(void) {
     close_rec_t rec;
     ASSERT(locked_app_up(&l));
     fake_rtnl_set_link_flags(l.kernel, 0x1 | 0x10);
-    g_stub_mark = 0;
     g_kids_host = false;
-    firc_app_set_device_lookup(l.app, stub_mark, stub_hosts, stub_policy_hosts, NULL, NULL);
+    firc_app_set_device_lookup(l.app, stub_hosts, NULL);
     firc_app_set_running(l.app, true);
     attach_close(&l, &rec);
-    char kids[] = "policy:Kids";
-    char *deny[] = {kids};
+    char net[] = "10.0.0.0/24";
+    char *deny[] = {net};
     firc_group_t *g = selector_group(1, NULL, 0, deny, 1);
     free(g->iface);
     g->iface = strdup("tunvless3");
@@ -11021,52 +10648,17 @@ TEST a_move_drops_the_teardown_flush_queued_on_the_entry_it_left(void) {
     PASS();
 }
 
-TEST a_moved_group_resolves_through_its_active_entry_s_firmware_resolvers(void) {
-    firc_kn_iface_resolvers_t *items = calloc(1, sizeof(*items));
-    ASSERT(items != NULL);
-    snprintf(items[0].iface, sizeof(items[0].iface), "%s", "up1");
-    ASSERT_EQ(FIRC_RESOLVER_ADDR_OK, firc_resolver_addr_parse("9.9.9.9", &items[0].servers[0]));
-    items[0].n = 1;
-    firc_kn_resolver_map_t m = {.items = items, .n = 1};
-    firc_kn_resolvers_t *resolvers = firc_kn_resolvers_start(NULL, 30, NULL, NULL);
-    ASSERT(resolvers != NULL);
-    firc_kn_resolvers_swap(resolvers, &m);
-    g_app_resolvers = resolvers;
-    locked_app_t l;
-    ASSERT(listed_up(&l));
-    firc_resolve_route_t r;
-    ASSERT(firc_resolve_router_route(l.router, k_g1, &r));
-    ASSERT_STR_EQ("up0", r.iface);
-    ASSERT_EQ(FIRC_RESOLVE_SOURCE_NONE, r.source);
-    ASSERT_EQ(FIRC_OK, firc_app_move_group(l.app, k_g1, 1, false));
-    ASSERT(firc_resolve_router_route(l.router, k_g1, &r));
-    ASSERT_STR_EQ("up1", r.iface);
-    ASSERT_EQ(FIRC_RESOLVE_SOURCE_FIRMWARE, r.source);
-    ASSERT_EQ((size_t)1, r.n_servers);
-    ASSERT_EQ(9, r.servers[0].ip.b[0]);
-    ASSERT(firc_resolve_route_usable(&r));
-    listed_down(&l);
-    firc_kn_resolvers_stop(resolvers);
-    PASS();
-}
 
 TEST a_blocked_group_has_no_resolver_until_it_is_unblocked(void) {
-    firc_kn_iface_resolvers_t *items = calloc(1, sizeof(*items));
-    ASSERT(items != NULL);
-    snprintf(items[0].iface, sizeof(items[0].iface), "%s", "up0");
-    ASSERT_EQ(FIRC_RESOLVER_ADDR_OK, firc_resolver_addr_parse("9.9.9.9", &items[0].servers[0]));
-    items[0].n = 1;
-    firc_kn_resolver_map_t m = {.items = items, .n = 1};
-    firc_kn_resolvers_t *resolvers = firc_kn_resolvers_start(NULL, 30, NULL, NULL);
-    ASSERT(resolvers != NULL);
-    firc_kn_resolvers_swap(resolvers, &m);
-    g_app_resolvers = resolvers;
     locked_app_t l;
     ASSERT(listed_up(&l));
+    firc_group_t *with_resolver = listed_group(1, "a.example");
+    firc_strset(&with_resolver->resolve.server, "9.9.9.9");
+    ASSERT_EQ(FIRC_OK, firc_app_update_group(l.app, k_g1, with_resolver));
     const firc_group_t *g = firc_ruleset_group(firc_app_find_group_by_id(l.app, k_g1));
     firc_app_resolver_info_t info;
     firc_app_group_resolver(l.app, g, &info);
-    ASSERT_EQ(FIRC_RESOLVE_SOURCE_FIRMWARE, info.source);
+    ASSERT_EQ(FIRC_RESOLVE_SOURCE_GROUP, info.source);
     ASSERT_EQ_FMT((size_t)1, info.n_servers, "%zu");
     ASSERT_EQ(FIRC_OK, firc_app_move_group(l.app, k_g1, 0, true));
     firc_app_group_resolver(l.app, g, &info);
@@ -11077,10 +10669,9 @@ TEST a_blocked_group_has_no_resolver_until_it_is_unblocked(void) {
     ASSERTm("no leg is sent into the blackhole", r.blackhole);
     ASSERT_EQ(FIRC_OK, firc_app_move_group(l.app, k_g1, 0, false));
     firc_app_group_resolver(l.app, g, &info);
-    ASSERT_EQ(FIRC_RESOLVE_SOURCE_FIRMWARE, info.source);
+    ASSERT_EQ(FIRC_RESOLVE_SOURCE_GROUP, info.source);
     ASSERT_EQ_FMT((size_t)1, info.n_servers, "%zu");
     listed_down(&l);
-    firc_kn_resolvers_stop(resolvers);
     PASS();
 }
 
@@ -13213,7 +12804,6 @@ int main(int argc, char **argv) {
     RUN_TEST(a_capture_that_reached_its_end_says_so);
     RUN_TEST(a_group_the_api_made_is_what_the_capture_judges_by);
     RUN_TEST(a_capture_reads_both_sockets);
-    RUN_TEST(a_policy_scoped_group_is_judged_with_the_daemons_resolvers);
     RUN_TEST(a_group_added_during_a_capture_is_judged_against);
     RUN_TEST(a_capture_on_an_interface_that_is_not_there_says_so);
     RUN_TEST(a_pass_that_failed_while_a_capture_ran_is_said_out_loud);
@@ -13261,7 +12851,6 @@ int main(int argc, char **argv) {
     RUN_TEST(save_config_round_trips);
     RUN_TEST(force_commit_without_a_committer_is_refused);
     RUN_TEST(the_app_publishes_a_route_per_group);
-    RUN_TEST(a_firmware_resolver_inside_the_pool_is_dropped);
     RUN_TEST(a_running_group_s_route_carries_its_real_mark_and_v6_route);
     RUN_TEST(a_blackhole_group_answers_aaaa_with_nodata);
     RUN_TEST(a_group_on_a_desync_tunnel_answers_aaaa_with_nodata);
@@ -13469,8 +13058,6 @@ int main(int argc, char **argv) {
     RUN_TEST(a_rules_put_without_a_v6_prefix_flushes_its_flows_after_the_pass);
     RUN_TEST(a_selector_group_s_chunk_jumps_to_its_devices_chain);
     RUN_TEST(a_subnet_rule_of_a_selector_group_jumps_to_its_devices_chain);
-    RUN_TEST(a_policy_s_segment_reaches_the_devices_chain);
-    RUN_TEST(a_changed_policy_mark_is_rewritten_by_the_next_pass);
     RUN_TEST(a_table_change_that_renders_the_same_asks_for_no_pass);
     RUN_TEST(a_selector_emptied_loses_its_devices_chain);
     RUN_TEST(a_selector_emptied_returns_its_subnet_rule_to_a_mark);
@@ -13482,15 +13069,9 @@ int main(int argc, char **argv) {
     RUN_TEST(a_save_that_narrows_a_selector_resets_its_flows);
     RUN_TEST(without_a_committer_a_narrowing_edit_resets_at_once);
     RUN_TEST(a_narrowing_edit_that_moves_the_interface_resets_every_flow);
-    RUN_TEST(a_host_that_leaves_a_policy_leaves_the_chain_after_the_next_map);
     RUN_TEST(a_mixed_selector_writes_its_rules_in_order);
     RUN_TEST(a_save_that_empties_a_selector_loses_its_devices_chain);
     RUN_TEST(a_group_given_a_selector_and_then_deleted_leaves_nothing);
-    RUN_TEST(a_startup_after_the_lookup_writes_a_deny_policy_on_its_first_pass);
-    RUN_TEST(a_host_joining_a_denied_policy_resets_its_flows);
-    RUN_TEST(a_host_joining_an_allowed_policy_resets_nothing);
-    RUN_TEST(before_the_first_map_a_deny_policy_group_marks_nobody);
-    RUN_TEST(the_first_map_after_start_resets_no_flows);
     RUN_TEST(a_sync_an_update_and_a_save_that_render_narrower_reset_its_flows);
     RUN_TEST(a_sync_of_an_unchanged_selector_keeps_its_chunk_flows);
     RUN_TEST(a_sync_whose_devices_render_fails_still_writes_its_subnets);
@@ -13506,7 +13087,6 @@ int main(int argc, char **argv) {
     RUN_TEST(a_move_drops_the_group_s_resolver_pools_and_cache);
     RUN_TEST(a_refused_rewrite_of_the_same_route_keeps_the_resolver_pools);
     RUN_TEST(a_move_drops_the_teardown_flush_queued_on_the_entry_it_left);
-    RUN_TEST(a_moved_group_resolves_through_its_active_entry_s_firmware_resolvers);
     RUN_TEST(a_blocked_group_has_no_resolver_until_it_is_unblocked);
     RUN_TEST(every_entry_dead_leaves_the_blackhole_and_says_no_interface);
     RUN_TEST(an_edit_on_the_second_entry_keeps_it_and_its_flows);

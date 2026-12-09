@@ -45,40 +45,27 @@ export PKG_VERSION_PRERELEASE
 BUILDS_DIR := ./.build
 STAMPS_DIR := $(BUILDS_DIR)/.stamps
 
-UNIQUE_NAME := $(PLATFORM)_$(TARGET)
+UNIQUE_NAME := $(TARGET)
 BUILD_DIR := $(BUILDS_DIR)/$(UNIQUE_NAME)
 COMPILE_DIR := $(BUILD_DIR)/compile
 
 ROOT_DIR := $(BUILD_DIR)/root
-BIN_DIR := $(ROOT_DIR)/bin
+BIN_DIR := $(ROOT_DIR)/usr/bin
 ETC_DIR := $(ROOT_DIR)/etc
 LIB_DIR := $(ROOT_DIR)/lib
 USRSHARE_DIR := $(ROOT_DIR)/usr/share
-
-ifeq ($(PLATFORM),entware)
-	BIN_DIR := $(ROOT_DIR)/opt/bin
-	ETC_DIR := $(ROOT_DIR)/opt/etc
-	LIB_DIR := $(ROOT_DIR)/opt/lib
-	USRSHARE_DIR := $(ROOT_DIR)/opt/usr/share
-
-	ifeq ($(filter %_kn,$(TARGET)),$(TARGET))
-		ENTWARE_KN := 1
-	endif
-endif
-
-IPK_DIR := $(BUILD_DIR)/ipk
-IPK_CONTROL_DIR := $(IPK_DIR)/control
+DEB_CONTROL_DIR := $(ROOT_DIR)/DEBIAN
 
 # Empty CROSS_COMPILE and SYSROOT build host-native, which is right only when TARGET matches the host.
 CROSS_COMPILE ?=
 SYSROOT ?=
 
-# Entware's cJSON package is named `cJSON`, not `libcjson`.
-DEPS_IPK := libatomic, libyaml, libpcre2, libmnl, libcurl, zlib, ca-bundle
+# Runtime packages on Debian; libcurl4t64 is the name on trixie and later.
+DEPS_DEB := libatomic1, libyaml-0-2, libpcre2-8-0, libmnl0, libcjson1, libcurl4 | libcurl4t64, zlib1g, libcrypt1, ca-certificates
 
 BACKEND_DEPENDENCIES :=
 BACKEND_SOURCES := $(shell find ./src/backend-c/src ./src/backend-c/include ./src/tunvless/src ./src/tunvless/build -type f \( -name '*.c' -o -name '*.h' -o -name '*.sh' -o -name Makefile \) 2>/dev/null)
-BACKEND_BUILD_PROPERTIES := PLATFORM=\"$(PLATFORM)\" TARGET=\"$(TARGET)\" PKG_VERSION=\"$(PKG_VERSION)\" PKG_REVISION=\"$(PKG_REVISION)\" CROSS_COMPILE=\"$(CROSS_COMPILE)\" SYSROOT=\"$(SYSROOT)\" ENTWARE_KN=\"$(ENTWARE_KN)\"
+BACKEND_BUILD_PROPERTIES := TARGET=\"$(TARGET)\" PKG_VERSION=\"$(PKG_VERSION)\" PKG_REVISION=\"$(PKG_REVISION)\" CROSS_COMPILE=\"$(CROSS_COMPILE)\" SYSROOT=\"$(SYSROOT)\"
 
 FRONTEND_DEPENDENCIES := ./src/frontend/package.json ./src/frontend/package-lock.json
 FRONTEND_SOURCES := $(shell find ./src/frontend/src -type f 2>/dev/null)
@@ -86,7 +73,7 @@ FRONTEND_SOURCES += ./src/frontend/vite.config.ts ./src/frontend/tsconfig.json
 FRONTEND_SOURCES += $(FRONTEND_DEPENDENCIES)
 FRONTEND_BUILD_PROPERTIES := PKG_VERSION_DISPLAY=\"$(PKG_VERSION_DISPLAY)\" PKG_VERSION_PRERELEASE=\"$(PKG_VERSION_PRERELEASE)\"
 
-.PHONY: _return_export_dynamic_env all clear clean download download_backend download_frontend redownload redownload_backend redownload_frontend build build_backend build_frontend rebuild rebuild_backend rebuild_frontend prepare_files package package_ipk FORCE
+.PHONY: _return_export_dynamic_env all clear clean download download_backend download_frontend redownload redownload_backend redownload_frontend build build_backend build_frontend rebuild rebuild_backend rebuild_frontend prepare_files package package_deb FORCE
 
 all: download build package
 
@@ -134,10 +121,8 @@ $(STAMPS_DIR)/build-backend-$(UNIQUE_NAME): $(STAMPS_DIR)/download-backend $(BAC
 	mkdir -p "$(COMPILE_DIR)"
 	$(MAKE) -C ./src/backend-c BUILD="$(UNIQUE_NAME)" FIRC_VERSION="$(PKG_VERSION)" \
 	    FIRC_TARGET="$(TARGET)" FIRC_REVISION="$(PKG_REVISION)" \
-	    $(if $(PLATFORM),PLATFORM="$(PLATFORM)") \
 	    $(if $(CROSS_COMPILE),CROSS_COMPILE="$(CROSS_COMPILE)") \
-	    $(if $(SYSROOT),SYSROOT="$(SYSROOT)") \
-	    $(if $(ENTWARE_KN),ENTWARE_KN=1)
+	    $(if $(SYSROOT),SYSROOT="$(SYSROOT)")
 	cp "./src/backend-c/build/$(UNIQUE_NAME)/fircd" "$(COMPILE_DIR)/fircd"
 	$(MAKE) -C ./src/tunvless fetch
 	$(MAKE) -C ./src/tunvless CC="$(CROSS_COMPILE)gcc" AR="$(CROSS_COMPILE)ar" \
@@ -183,7 +168,7 @@ rebuild_frontend:
 	$(MAKE) build_frontend
 
 define _copy_files
-	if [ -d $(1)/_ipk/control ]; then mkdir -p $(IPK_CONTROL_DIR); cp -r $(1)/_ipk/control/* $(IPK_CONTROL_DIR); fi
+	if [ -d $(1)/_deb ]; then mkdir -p $(DEB_CONTROL_DIR); cp -r $(1)/_deb/* $(DEB_CONTROL_DIR); fi
 	if [ -d $(1)/bin ]; then mkdir -p $(BIN_DIR); cp -r $(1)/bin/* $(BIN_DIR); fi
 	if [ -d $(1)/etc ]; then mkdir -p $(ETC_DIR); cp -r $(1)/etc/* $(ETC_DIR); fi
 	if [ -d $(1)/lib ]; then mkdir -p $(LIB_DIR); cp -r $(1)/lib/* $(LIB_DIR); fi
@@ -198,35 +183,27 @@ prepare_files: build
 	mkdir -p "$(USRSHARE_DIR)/firc/skins/default"
 	cp -r ./src/frontend/dist/* "$(USRSHARE_DIR)/firc/skins/default"
 	$(call _copy_files,./files/common)
-	$(if $(filter entware,$(PLATFORM)), $(call _copy_files,./files/entware))
-	$(if $(filter entware,$(PLATFORM)), $(if $(filter %_kn,$(TARGET)), $(call _copy_files,./files/entware_kn)))
+	$(call _copy_files,./files/debian)
 
 package:
-	$(MAKE) package_ipk
+	$(MAKE) package_deb
 
-package_ipk: prepare_files
-	mkdir -p "$(IPK_DIR)"
-	echo '2.0' > $(IPK_DIR)/debian-binary
-
-	mkdir -p $(IPK_CONTROL_DIR)
-	echo 'Package: $(PKG_NAME)' > $(IPK_CONTROL_DIR)/control
-	echo 'Version: $(PKG_VERSION)-$(PKG_REVISION)' >> $(IPK_CONTROL_DIR)/control
-	echo 'Architecture: $(TARGET)' >> $(IPK_CONTROL_DIR)/control
-	echo 'License: $(PKG_LICENSE)' >> $(IPK_CONTROL_DIR)/control
-	echo 'URL: $(PKG_URL)' >> $(IPK_CONTROL_DIR)/control
-	echo 'Maintainer: $(PKG_MAINTAINER)' >> $(IPK_CONTROL_DIR)/control
-	echo 'Description: $(PKG_DESCRIPTION)' >> $(IPK_CONTROL_DIR)/control
-	echo 'Section: net' >> $(IPK_CONTROL_DIR)/control
-	echo 'Priority: optional' >> $(IPK_CONTROL_DIR)/control
-	@DEPS="libc, $(DEPS_IPK), cJSON"; \
-	if echo "$(TARGET)" | grep -q '_kn$$'; then \
-		DEPS="$$DEPS, socat"; \
-	fi; \
-	echo "Depends: $$DEPS" >> $(IPK_CONTROL_DIR)/control
-	echo 'Conflicts: tunvless' >> $(IPK_CONTROL_DIR)/control
-
-	tar -C "$(IPK_CONTROL_DIR)" -czvf "$(IPK_DIR)/control.tar.gz" --owner=0 --group=0 .
-	tar -C "$(ROOT_DIR)" -czvf "$(IPK_DIR)/data.tar.gz" --owner=0 --group=0 .
-	tar -C "$(IPK_DIR)" -czvf "$(BUILDS_DIR)/$(PKG_NAME)_$(PKG_VERSION)-$(PKG_REVISION)_$(UNIQUE_NAME).ipk" --owner=0 --group=0 ./debian-binary ./control.tar.gz ./data.tar.gz
+package_deb: prepare_files
+	mkdir -p "$(DEB_CONTROL_DIR)"
+	echo 'Package: $(PKG_NAME)' > $(DEB_CONTROL_DIR)/control
+	echo 'Version: $(PKG_VERSION)-$(PKG_REVISION)' >> $(DEB_CONTROL_DIR)/control
+	echo 'Architecture: $(TARGET)' >> $(DEB_CONTROL_DIR)/control
+	echo 'Maintainer: $(PKG_MAINTAINER)' >> $(DEB_CONTROL_DIR)/control
+	echo 'Section: net' >> $(DEB_CONTROL_DIR)/control
+	echo 'Priority: optional' >> $(DEB_CONTROL_DIR)/control
+	echo 'Homepage: $(PKG_URL)' >> $(DEB_CONTROL_DIR)/control
+	echo 'License: $(PKG_LICENSE)' >> $(DEB_CONTROL_DIR)/control
+	echo 'Depends: $(DEPS_DEB)' >> $(DEB_CONTROL_DIR)/control
+	echo 'Description: $(PKG_DESCRIPTION)' >> $(DEB_CONTROL_DIR)/control
+	echo ' firc routes traffic by domain name: matched domains are answered their own address' >> $(DEB_CONTROL_DIR)/control
+	echo ' from a private pool and led into the interface their group names.' >> $(DEB_CONTROL_DIR)/control
+	chmod 0755 $(DEB_CONTROL_DIR)/postinst $(DEB_CONTROL_DIR)/prerm $(DEB_CONTROL_DIR)/postrm
+	dpkg-deb --build --root-owner-group "$(ROOT_DIR)" \
+	    "$(BUILDS_DIR)/$(PKG_NAME)_$(PKG_VERSION)-$(PKG_REVISION)_$(TARGET).deb"
 
 FORCE:

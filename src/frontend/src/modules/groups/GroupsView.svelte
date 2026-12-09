@@ -9,7 +9,6 @@
   import { groupsBridge } from "../../data/groups-bridge.svelte";
   import { fetchHosts } from "../../data/hosts.svelte";
   import { t } from "../../data/locale.svelte";
-  import { fetchPolicies } from "../../data/policies.svelte";
   import BulkBar from "./components/BulkBar.svelte";
   import GroupPanel from "./components/GroupPanel.svelte";
   import PoolStrip from "./components/PoolStrip.svelte";
@@ -464,7 +463,6 @@
     void store.mount();
     store.startLivePolling();
     void fetchHosts();
-    void fetchPolicies(true);
   });
 
   onDestroy(() => {

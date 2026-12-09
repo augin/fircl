@@ -13,7 +13,6 @@
   import { hosts } from "../../../data/hosts.svelte";
   import { journalFocus } from "../../../data/journal-focus.svelte";
   import { locale, t } from "../../../data/locale.svelte";
-  import { policies } from "../../../data/policies.svelte";
   import { GROUPS_STORE_CONTEXT, resolveEqual, type GroupsStore } from "../groups.svelte";
   import { LIST_SWITCH_MAX, listKey } from "../lists.svelte";
   import BlockAnswer from "./BlockAnswer.svelte";
@@ -92,9 +91,7 @@
     group ? (group.devices?.allow.length ?? 0) + (group.devices?.deny.length ?? 0) : 0,
   );
 
-  let devicesLabel = $derived(
-    coverageLabel(group?.devices, hosts.list, policies.list, t, locale.current),
-  );
+  let devicesLabel = $derived(coverageLabel(group?.devices, hosts.list, t, locale.current));
 
   let placeNumber = $derived(group_index + 1);
   let selected = $derived(group ? store.isSelected(group.id) : false);

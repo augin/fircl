@@ -1,0 +1,52 @@
+#!/bin/sh
+
+# A daemon left running from an unlinked binary keeps its rules until reboot, so refuse if it will not stop.
+ACTION="${1:-}"
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  systemctl stop firc.service >/dev/null 2>&1 || {
+    if [ "$ACTION" = remove ]; then
+      MSG="firc: the daemon would not stop; its files are not removed while it still routes. Reboot, then remove."
+    else
+      MSG="firc: the running daemon would not stop; the upgrade is refused while it still routes. Reboot, then upgrade."
+    fi
+    # Not fatal when there is nothing running to stop (a first install over a broken state).
+    if pgrep -x fircd >/dev/null 2>&1; then
+      echo "$MSG" >&2
+      logger -t firc "$MSG" 2>/dev/null
+      exit 1
+    fi
+  }
+fi
+
+# A stop keeps the pool's barrier and reject routes for the next daemon; purge them only on "remove".
+case "$ACTION" in
+  remove)
+    try_purge() {
+      # fircd's status goes out on fd 3: a pipeline reports logger's status, not the purge's.
+      rc=`{ { /usr/bin/fircd --purge; echo $? >&3; } | logger -t fircd 2>/dev/null; } 3>&1`
+      return ${rc:-1}
+    }
+    if [ -x /usr/bin/fircd ]; then
+      try_purge || try_purge ||
+        logger -t firc "purge did not finish; some rules or routes may be left until the next reboot"
+    fi
+    # Without systemd nothing stopped the daemon: refuse while it still routes.
+    if ! command -v systemctl >/dev/null 2>&1 || [ ! -d /run/systemd/system ]; then
+      if pgrep -x fircd >/dev/null 2>&1; then
+        MSG="firc: fircd is still running; stop it first, its rules are not removed while it routes"
+        echo "$MSG" >&2
+        logger -t firc "$MSG" 2>/dev/null
+        exit 1
+      fi
+    fi
+    rm -rf /var/lib/firc/tunnels
+    rm -rf /var/lib/firc/update
+    rm -rf /var/lib/firc/lists
+    rm -f /var/lib/firc/hwid
+    rmdir /var/lib/firc 2>/dev/null
+    ;;
+  upgrade|deconfigure) ;;
+  *) logger -t firc "prerm: action '$ACTION' unknown; the pool's routes and barrier are left for the next daemon" 2>/dev/null ;;
+esac
+
+exit 0

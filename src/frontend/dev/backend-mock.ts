@@ -14,17 +14,16 @@ const INTERFACES: Interfaces = {
     { id: "blackhole" },
     { id: "block" },
     { id: "dns" },
-    { id: "nwg0", name: "WARP", ndmsName: "Wireguard0", role: "tunnel" },
-    { id: "nwg1", name: "AmneziaWG NL", ndmsName: "Wireguard1", role: "tunnel" },
-    { id: "nwg2", ndmsName: "Wireguard2", role: "tunnel" },
+    { id: "nwg0", name: "WARP", role: "tunnel" },
+    { id: "nwg1", name: "AmneziaWG NL", role: "tunnel" },
+    { id: "nwg2", role: "tunnel" },
     { id: "wg0", name: "WireGuard Interface", role: "tunnel" },
-    { id: "opkgtun10", name: "sing-box", role: "tunnel" },
     { id: "tunvless0", role: "tunnel" },
-    { id: "opkgtun2", role: "tunnel" },
-    { id: "ppp0", name: "Broadband connection", ndmsName: "PPPoE0", role: "wan" },
-    { id: "eth3", ndmsName: "GigabitEthernet1", role: "wan" },
-    { id: "br0", name: "Home network", ndmsName: "Bridge0", role: "lan" },
-    { id: "br1", name: "Guest", ndmsName: "Bridge1", role: "lan" },
+    { id: "tunvless1", role: "tunnel" },
+    { id: "ppp0", name: "Broadband connection", role: "wan" },
+    { id: "eth3", role: "wan" },
+    { id: "br0", name: "Home network", role: "lan" },
+    { id: "br1", name: "Guest", role: "lan" },
     { id: "eth1", role: "other" },
     { id: "eth2.1", role: "other" },
     { id: "longinterf", role: "other" },
@@ -621,7 +620,7 @@ app.get(`${API_BASE}/auth`, async (c) => {
 
 app.post(`${API_BASE}/auth`, async (c) => {
   const body = await c.req.json();
-  if (body.login === "root" && body.password === "keenetic") {
+  if (body.login === "root" && body.password === "debian") {
     return c.json({ token: STATIC_TOKEN });
   }
   return c.json({ error: "Invalid credentials" }, 403);
@@ -1111,9 +1110,9 @@ const TUNNEL_LINK =
 const TUNNEL_HEADERS = [
   { name: "User-Agent", value: "firc/0.4.1" },
   { name: "X-HWID", value: "3f9c2a71d04be658" },
-  { name: "X-Device-OS", value: "KeeneticOS" },
-  { name: "X-Ver-OS", value: "5.01.C.6.0-1" },
-  { name: "X-Device-Model", value: "Ultra (KN-1810)" },
+  { name: "X-Device-OS", value: "Linux" },
+  { name: "X-Ver-OS", value: "13 (trixie)" },
+  { name: "X-Device-Model", value: "Generic x86-64" },
 ];
 let TUNNELS: any[] = [
   {
@@ -1121,7 +1120,6 @@ let TUNNELS: any[] = [
     device: "tunvless0",
     description: "PRAW-1",
     enable: true,
-    routerPolicies: false,
     active: 1,
     by: "connection",
     interval: 60,
@@ -1167,11 +1165,10 @@ let TUNNELS: any[] = [
     ],
   },
   {
-    id: "router",
-    device: "opkgtun2",
+    id: "nl",
+    device: "tunvless1",
     description: "NL",
     enable: true,
-    routerPolicies: true,
     active: 1,
     by: "connection",
     interval: 60,
@@ -1189,22 +1186,6 @@ let TUNNELS: any[] = [
 
 const TUNNEL_STATUS_CYCLE = ["up", "up", "up", "no_node", "backoff", "starting"];
 let TUNNEL_TICK = 0;
-const ROUTER_WRITTEN: Record<string, number> = {};
-
-const tunnelRouter = (tn: any) => {
-  const m = /^opkgtun(\d+)$/.exec(tn.device ?? "");
-  if (!m) return null;
-  const age = TUNNEL_TICK - (ROUTER_WRITTEN[tn.id] ?? -100);
-  return {
-    name: `OpkgTun${m[1]}`,
-    state: age < 3 ? "pending" : "ready",
-    saved: age >= 8,
-    error: "",
-    policies: tn.routerPolicies
-      ? { state: age < 3 ? "off" : "on", error: "" }
-      : { state: "off", error: "" },
-  };
-};
 
 const derivedId = (text: string) => {
   let h = 0x811c9dc5;
@@ -1216,7 +1197,30 @@ const tunnelRefusal = (tunnels: any[]) => {
   if (tunnels.length > 16) return { error: "at most 16 tunnels", field: null, tunnel: null };
   const ids = new Set<string>();
   const devices = new Set<string>();
+  const KNOWN_KEYS = new Set([
+    "id",
+    "device",
+    "enable",
+    "uplink",
+    "sources",
+    "filter",
+    "order",
+    "exclude",
+    "active",
+    "by",
+    "interval",
+    "silence",
+    "failback",
+    "desync",
+    "desyncFallback",
+    "advanced",
+    "description",
+    "inbounds",
+  ]);
   for (const tn of tunnels) {
+    for (const key of Object.keys(tn ?? {})) {
+      if (!KNOWN_KEYS.has(key)) return { error: "unknown key", field: key, tunnel: tn?.id ?? null };
+    }
     if (!/^[A-Za-z0-9_-]{1,15}$/.test(tn?.id ?? "")) {
       return {
         error: "id: letters, digits, - and _, under 16 bytes",
@@ -1226,11 +1230,11 @@ const tunnelRefusal = (tunnels: any[]) => {
     }
     if (ids.has(tn.id)) return { error: "id is used twice", field: "id", tunnel: tn.id };
     ids.add(tn.id);
-    if (!/^(tunvless([0-9]|[1-9][0-9])|opkgtun([0-9]|1[0-6]))$/.test(tn.device ?? "")) {
+    if (!/^(tunvless([0-9]|[1-9][0-9]))$/.test(tn.device ?? "")) {
       return {
-        error: String(tn.device ?? "").startsWith("opkgtun")
-          ? "opkgtun<N> needs N 0..16, the router's limit for OpkgTun"
-          : "tunvless<N> needs N 0..99",
+        error: String(tn.device ?? "").startsWith("tunvless")
+          ? "tunvless<N> needs N 0..99"
+          : "must start with tunvless",
         field: "device",
         tunnel: tn.id,
       };
@@ -1248,13 +1252,6 @@ const tunnelRefusal = (tunnels: any[]) => {
     }
     if (devices.has(tn.device))
       return { error: "device is used twice", field: "device", tunnel: tn.id };
-    if (tn.routerPolicies && !String(tn.device).startsWith("opkgtun")) {
-      return {
-        error: "routerPolicies needs an opkgtun<N> device",
-        field: "routerPolicies",
-        tunnel: tn.id,
-      };
-    }
     devices.add(tn.device);
     const fb = String(tn.desyncFallback ?? "");
     if (fb !== "") {
@@ -1426,8 +1423,7 @@ const desyncView = (tn: any): any[] => {
 };
 
 const tunnelState = (tn: any) => {
-  const router = tunnelRouter(tn);
-  const status = router?.state === "pending" && tn.enable ? "router" : tunnelStatus(tn);
+  const status = tunnelStatus(tn);
   const nodes: any[] = tunnelNodes(tn).map((row: any, k: number) => ({
     key: row.key,
     name: row.name,
@@ -1456,8 +1452,7 @@ const tunnelState = (tn: any) => {
     tcpPort: 0,
     tcpSkipped: [],
     tcpOff: "",
-    why: status === "router" ? "waiting for the router" : "",
-    ...(router ? { router } : {}),
+    why: "",
     ...(tn.desync ? { desyncKeys: desyncRows(tn).length } : {}),
     ...(tn.desync && tn.desyncFallback
       ? { fallback: { target: tn.desyncFallback, up: fallbackUp(tn) } }
@@ -1519,16 +1514,9 @@ app.put(`${API_BASE}/tunnels`, async (c) => {
       Boolean(tn.desyncFallback),
     ]);
   const before = new Map(TUNNELS.map((tn: any) => [tn.id, tn]));
-  for (const tn of tunnels) {
-    const old = before.get(tn.id);
-    if (!old || old.device !== tn.device || old.description !== (tn.description ?? "")) {
-      ROUTER_WRITTEN[tn.id] = TUNNEL_TICK;
-    }
-  }
   TUNNELS = tunnels.map((tn: any) => ({
     ...tn,
     description: tn.description ?? "",
-    routerPolicies: tn.routerPolicies ?? false,
     advanced: {
       ca: "",
       insecure: false,
@@ -1711,106 +1699,59 @@ app.get(`${API_BASE}/system/interfaces`, (c) =>
   }),
 );
 
-app.get(`${API_BASE}/system/resolvers`, (c) => c.json(RESOLVERS));
-
-const POLICIES = {
-  policies: [
-    { name: "Policy0", description: "Kids", devices: 3 },
-    { name: "Policy1", devices: 1 },
-  ],
-};
-
 const HOSTS = {
   hosts: [
     {
       mac: "aa:00:00:00:00:01",
-      name: "Living room TV",
       ip: "192.168.1.5",
       ip6: ["fd00::5"],
-      active: true,
-      registered: true,
-      policy: "Policy0",
       segment: "br0",
-      policyFromSegment: false,
       intercepted: true,
     },
     {
       mac: "aa:00:00:00:00:02",
-      name: "Laptop",
       ip: "192.168.1.6",
       ip6: [],
-      active: false,
-      registered: true,
-      policy: "",
       segment: "br0",
-      policyFromSegment: false,
       intercepted: true,
     },
     {
       mac: "aa:00:00:00:00:03",
-      name: "Phone",
       ip: "192.168.1.7",
       ip6: ["fd00::7", "2001:db8::7"],
-      active: true,
-      registered: true,
-      policy: "Policy0",
       segment: "br0",
-      policyFromSegment: false,
       intercepted: true,
     },
     {
       mac: "aa:00:00:00:00:05",
-      name: "iPad",
       ip: "192.168.1.51",
       ip6: [],
-      active: true,
-      registered: true,
-      policy: "",
       segment: "br0",
-      policyFromSegment: false,
       intercepted: true,
     },
     {
       mac: "aa:00:00:00:00:06",
-      name: "Desktop",
       ip: "192.168.1.42",
       ip6: [],
-      active: true,
-      registered: true,
-      policy: "",
       segment: "br0",
-      policyFromSegment: false,
       intercepted: true,
     },
     {
       mac: "aa:00:00:00:00:04",
-      name: "",
       ip: "192.168.1.8",
       ip6: [],
-      active: true,
-      registered: false,
-      policy: "Policy1",
       segment: "br0",
-      policyFromSegment: false,
       intercepted: true,
     },
     {
       mac: "aa:00:00:00:00:07",
-      name: "Console",
       ip: "192.168.2.20",
       ip6: [],
-      active: true,
-      registered: true,
-      policy: "Policy0",
       segment: "br1",
-      policyFromSegment: true,
       intercepted: false,
     },
   ],
-  peers: [{ ip: "10.9.0.2", name: "Phone (WireGuard)" }],
 };
-
-app.get(`${API_BASE}/system/policies`, (c) => c.json(POLICIES));
 
 app.get(`${API_BASE}/system/hosts`, (c) => c.json(HOSTS));
 
@@ -1980,7 +1921,7 @@ const UPDATE_LATEST = {
   tag: "0.3.0",
   publishedAt: "2026-10-12T10:00:00Z",
   notes: "добавлена проверка обновлений\nисправлено окно устройств",
-  asset: { name: "firc_0.3.0-1_entware_mipsel-3.4_kn.ipk", size: 830112 },
+  asset: { name: "firc_0.3.0-1_amd64.deb", size: 830112 },
 };
 let UPDATE_CHECKED_AT: number | null = null;
 let UPDATE_INSTALLED = { version: "0.2.0", revision: 1 };
@@ -1989,8 +1930,12 @@ let UPDATE_STARTED = 0;
 let UPDATE_CHECKING = false;
 const updateBusy = () =>
   UPDATE_STATE === "downloading" || UPDATE_STATE === "verifying" || UPDATE_STATE === "installing";
-let UPDATE_RESULT: { version: string; opkgExit: number; finishedAt: number; log: string } | null =
-  null;
+let UPDATE_RESULT: {
+  version: string;
+  installExit: number;
+  finishedAt: number;
+  log: string;
+} | null = null;
 
 function updateProgress() {
   if (UPDATE_STATE !== "downloading") return null;
@@ -2005,7 +1950,7 @@ function updateStatus() {
   const now = Math.floor(Date.now() / 1000);
   const newer = UPDATE_INSTALLED.version !== UPDATE_LATEST.version;
   return {
-    installed: { ...UPDATE_INSTALLED, target: "mipsel-3.4_kn" },
+    installed: { ...UPDATE_INSTALLED, target: "amd64" },
     canInstall: true,
     reason: null,
     check:
@@ -2060,9 +2005,9 @@ app.post(`${API_BASE}/system/update/install`, async (c) => {
     UPDATE_INSTALLED = { version: UPDATE_LATEST.version, revision: UPDATE_LATEST.revision };
     UPDATE_RESULT = {
       version: UPDATE_LATEST.version,
-      opkgExit: 0,
+      installExit: 0,
       finishedAt: Math.floor(Date.now() / 1000) + 3,
-      log: `Upgrading firc on root from ${UPDATE_INSTALLED.version} to ${UPDATE_LATEST.version}...\n`,
+      log: `(Reading database ...)\nPreparing to unpack firc_${UPDATE_LATEST.version}-1_amd64.deb ...\nUnpacking firc (${UPDATE_LATEST.version}-1) ...\nSetting up firc (${UPDATE_LATEST.version}-1) ...\n`,
     };
   }, 3500);
   return c.json(

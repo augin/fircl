@@ -33,8 +33,7 @@
 #include "firc/yamlio.h"
 #include "firc/nflogsock.h"
 #include "firc/resolveroute.h"
-#include "firc/keenetic_resolvers.h"
-#include "firc/keenetic_rci.h"
+#include "firc/ifmeta.h"
 #include "firc/ktcp.h"
 #include "firc/xtables.h"
 
@@ -55,7 +54,6 @@ typedef struct firc_app_deps {
     firc_dnsproxy_t *proxy;
     firc_doh_t *doh;
     firc_resolve_router_t *router; /* nullable; without it no resolve routes publish */
-    firc_kn_resolvers_t *resolvers; /* nullable; without it only resolve.server groups get a resolver */
     uint32_t start_idx;
     firc_nflog_t *(*nflog_open)(uint16_t group, uint16_t copy_range); /* NULL takes firc_nflog_open */
     unsigned (*iface_index)(const char *name); /* NULL takes if_nametoindex */
@@ -332,15 +330,14 @@ typedef enum firc_iface_role {
 } firc_iface_role_t;
 
 typedef struct firc_iface_info {
-    char id[16];        /* IFNAMSIZ */
-    char name[64];      /* NDMS description; empty unless built with FIRC_ENTWARE_KN */
-    char ndms_name[64]; /* NDMS interface-name; empty unless built with FIRC_ENTWARE_KN */
+    char id[16];   /* IFNAMSIZ */
+    char name[64]; /* the interface's alias (ip link set ... alias ...); empty when it has none */
     firc_iface_role_t role;
 } firc_iface_info_t;
 
-/* enumerates system interfaces (getifaddrs, deduped) but lo, ezcfg0 and the radios ra<N>/rai<N>[.<M>];
- * names and roles from aliases, NULL for none; a device ts names is a tunnel's */
-firc_err_t firc_app_list_interfaces(const firc_kn_aliases_t *aliases, const firc_tunnels_t *ts, firc_iface_info_t **out,
+/* enumerates system interfaces (getifaddrs, deduped) but lo; names and roles from metas, NULL for none;
+ * a device ts names is a tunnel's */
+firc_err_t firc_app_list_interfaces(const firc_iface_metas_t *metas, const firc_tunnels_t *ts, firc_iface_info_t **out,
                                     size_t *out_n);
 
 /* "tunnel", "wan", "lan" or "other" */
@@ -446,19 +443,14 @@ firc_err_t firc_app_capture_stop(firc_app_t *app, const char *token);
 
 void firc_app_capture_status(const firc_app_t *app, firc_capture_status_t *out); /* out is always filled */
 
-/* the resolvers a policy-named selector is answered with, for the capture's judgement; must match the DNS pipeline's */
-void firc_app_set_policy_resolver(firc_app_t *app, firc_devsel_policy_fn policy,
-                                  firc_devsel_device_fn device, void *ud);
+/* the device table a mac:-named selector is matched with, for the capture's judgement; must match the DNS
+ * pipeline's */
+void firc_app_set_device_resolver(firc_app_t *app, firc_devsel_device_fn device, void *ud);
 
-/* the packet path's selector lookups, wired in before the groups start; without them a policy entry marks nothing */
-void firc_app_set_device_lookup(firc_app_t *app, firc_devsel_mark_fn mark, firc_devsel_hosts_fn hosts,
-                                firc_devsel_policy_hosts_fn policy_hosts, firc_devsel_policy_nets_fn policy_nets,
-                                void *ud);
+/* the packet path's selector lookups, wired in before the groups start; without them a mac: entry marks nothing */
+void firc_app_set_device_lookup(firc_app_t *app, firc_devsel_hosts_fn hosts, void *ud);
 
-/* Until read(ud) holds (ud as given to set_device_lookup; NULL read: always), a chain naming a policy marks nobody. */
-void firc_app_set_policies_read(firc_app_t *app, bool (*read)(void *ud));
-
-/* the firmware's host table changed: every routed group with a selector is re-rendered and compared before the
+/* the system's device table changed: every routed group with a selector is re-rendered and compared before the
  * lock is taken, which is taken only if something moved; a narrowed chain flushes the group's flows by mark after
  * the pass. */
 void firc_app_devices_changed(firc_app_t *app);

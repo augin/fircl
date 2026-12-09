@@ -8,8 +8,7 @@
 #   make install            DESTDIR, PREFIX (default /usr/local)
 #
 # Cross builds take the toolchain from the environment, e.g.
-#   make CC=mipsel-openwrt-linux-gnu-gcc AR=mipsel-openwrt-linux-gnu-ar
-# The Entware package is built this way by the Entware SDK (tools/ci/entware-package/Makefile).
+#   make CC=aarch64-linux-gnu-gcc AR=aarch64-linux-gnu-ar
 
 VERSION     ?= dev
 O           ?= out

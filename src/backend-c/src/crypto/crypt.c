@@ -1,11 +1,17 @@
 #include "firc/crypt.h"
 
+#include <crypt.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "firc/hash.h"
+
+/* The system crypt(3) knows the schemes firc does not implement itself -- yescrypt ($y$, the default
+ * password hash of modern distributions) and bcrypt ($2b$) among them. Weak: a build linked where no
+ * library provides crypt_r just refuses those schemes, as before. */
+#pragma weak crypt_r
 
 #define MD5_PREFIX "$1$"
 #define SHA256_PREFIX "$5$"
@@ -361,6 +367,26 @@ static firc_err_t sha_crypt(const char *password, const char *salt, const char *
     return FIRC_OK;
 }
 
+/* Any scheme firc has no implementation of, answered by the system's crypt_r; FIRC_ERR_INVAL when
+ * neither knows it. */
+static firc_err_t system_crypt(const char *password, const char *salt, char *out, size_t out_len) {
+    if (crypt_r == NULL) { return FIRC_ERR_INVAL; }
+    struct crypt_data data;
+    memset(&data, 0, sizeof(data));
+    char *got = crypt_r(password, salt, &data);
+    firc_err_t err = FIRC_ERR_INVAL;
+    /* crypt_r reports an unknown scheme with a string starting '*'; never with the salt echoed. */
+    if (got != NULL && got[0] != '\0' && got[0] != '*') {
+        size_t n = strlen(got);
+        if (n + 1 <= out_len) {
+            memcpy(out, got, n + 1);
+            err = FIRC_OK;
+        }
+    }
+    memset(&data, 0, sizeof(data));
+    return err;
+}
+
 firc_err_t firc_crypt_password(const char *password, const char *salt, char *out, size_t out_len) {
     if (strncmp(salt, MD5_PREFIX, strlen(MD5_PREFIX)) == 0) {
         return md5_crypt(password, salt, out, out_len);
@@ -371,5 +397,5 @@ firc_err_t firc_crypt_password(const char *password, const char *salt, char *out
     if (strncmp(salt, SHA512_PREFIX, strlen(SHA512_PREFIX)) == 0) {
         return sha_crypt(password, salt, SHA512_PREFIX, &SHA512_OPS, SHA512_REORDER, out, out_len);
     }
-    return FIRC_ERR_INVAL;
+    return system_crypt(password, salt, out, out_len);
 }

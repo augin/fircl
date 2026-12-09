@@ -113,263 +113,258 @@ STEP 21 GET /api/v1/system/interfaces
 STATUS 200
 BODY {"interfaces":[{"id":"blackhole"},{"id":"block"},{"id":"dns"},{"id":"<HOST-INTERFACES>"}]}
 ---
-STEP 22 POST /api/v1/system/hooks/netfilterd
-REQBODY {"table":"nat","type":"iptables"}
+STEP 22 POST /api/v1/system/config/save
 STATUS 200
 BODY <empty>
 ---
-STEP 23 POST /api/v1/system/config/save
-STATUS 200
-BODY <empty>
----
-STEP 24 GET /api/v1/system/update
+STEP 23 GET /api/v1/system/update
 STATUS 200
 BODY {"canInstall":false,"check":null,"error":null,"installed":{"revision":1,"target":"","version":"unattached"},"progress":null,"reason":"no-target","result":null,"state":"idle"}
 ---
-STEP 25 POST /api/v1/system/update/install
+STEP 24 POST /api/v1/system/update/install
 REQBODY {"version":"9.9.9"}
 STATUS 403
 BODY {"error":"this build cannot install updates: no-target","reason":"no-target"}
 ---
-STEP 26 GET /api/v1/groups
+STEP 25 GET /api/v1/groups
 STATUS 200
 BODY {"groups":[{"active":"eth0","cloudflare":false,"devices":{"allow":[],"deny":[]},"enable":false,"id":"10101010","interface":"eth0","lists":[],"live":false,"liveReason":"disabled","name":"bulk-1","resolve":{"fallback":true,"server":"","tunnel":true},"resolver":{"health":{"fallbacks":0,"last":0,"reason":"","resting":false,"since":"<LIVE>","total":0,"window":600},"servers":[],"source":"none"}},{"active":"eth1","cloudflare":false,"devices":{"allow":[],"deny":[]},"enable":false,"id":"30303030","interface":"eth1","lists":[],"live":false,"liveReason":"disabled","name":"bulk-2","resolve":{"fallback":true,"server":"","tunnel":true},"resolver":{"health":{"fallbacks":0,"last":0,"reason":"","resting":false,"since":"<LIVE>","total":0,"window":600},"servers":[],"source":"none"}}]}
 ---
-STEP 27 POST /api/v1/groups
+STEP 26 POST /api/v1/groups
 REQBODY {"enable":false,"id":"40404040","interface":"eth0","lists":[{"id":"41414141","url":"https://example.com/list.txt"}],"name":"s1"}
 STATUS 200
 BODY {"active":"eth0","cloudflare":false,"devices":{"allow":[],"deny":[]},"enable":false,"id":"40404040","interface":"eth0","lists":[{"id":"41414141","interval":86400,"lastUpdate":0,"rulesTotal":0,"savedUrl":"","sync":{"cachedAt":0,"error":"","lastCheck":0,"progress":null,"state":"idle"},"url":"https://example.com/list.txt"}],"live":false,"liveReason":"disabled","name":"s1","resolve":{"fallback":true,"server":"","tunnel":true},"resolver":{"health":{"fallbacks":0,"last":0,"reason":"","resting":false,"since":"<LIVE>","total":0,"window":600},"servers":[],"source":"none"},"rules":[]}
 ---
-STEP 28 POST /api/v1/groups
+STEP 27 POST /api/v1/groups
 REQBODY {"enable":false,"id":"40404040","interface":"eth0","lists":[{"id":"41414141","url":"https://example.com/list.txt"}],"name":"s1"}
 STATUS 409
 BODY {"error":"<ERR>"}
 ---
-STEP 29 POST /api/v1/groups
+STEP 28 POST /api/v1/groups
 REQBODY {"lists":[{}],"name":"no-url"}
 STATUS 400
 BODY {"error":"<ERR>"}
 ---
-STEP 30 GET /api/v1/groups
+STEP 29 GET /api/v1/groups
 STATUS 200
 BODY {"groups":[{"active":"eth0","cloudflare":false,"devices":{"allow":[],"deny":[]},"enable":false,"id":"10101010","interface":"eth0","lists":[],"live":false,"liveReason":"disabled","name":"bulk-1","resolve":{"fallback":true,"server":"","tunnel":true},"resolver":{"health":{"fallbacks":0,"last":0,"reason":"","resting":false,"since":"<LIVE>","total":0,"window":600},"servers":[],"source":"none"}},{"active":"eth1","cloudflare":false,"devices":{"allow":[],"deny":[]},"enable":false,"id":"30303030","interface":"eth1","lists":[],"live":false,"liveReason":"disabled","name":"bulk-2","resolve":{"fallback":true,"server":"","tunnel":true},"resolver":{"health":{"fallbacks":0,"last":0,"reason":"","resting":false,"since":"<LIVE>","total":0,"window":600},"servers":[],"source":"none"}},{"active":"eth0","cloudflare":false,"devices":{"allow":[],"deny":[]},"enable":false,"id":"40404040","interface":"eth0","lists":[{"id":"41414141","interval":86400,"lastUpdate":0,"rulesTotal":0,"savedUrl":"","sync":{"cachedAt":0,"error":"","lastCheck":0,"progress":null,"state":"idle"},"url":"https://example.com/list.txt"}],"live":false,"liveReason":"disabled","name":"s1","resolve":{"fallback":true,"server":"","tunnel":true},"resolver":{"health":{"fallbacks":0,"last":0,"reason":"","resting":false,"since":"<LIVE>","total":0,"window":600},"servers":[],"source":"none"}}]}
 ---
-STEP 31 PUT /api/v1/groups
+STEP 30 PUT /api/v1/groups
 REQBODY {"groups":[{"enable":false,"id":"10101010","interface":"eth0","name":"bulk-1","rules":[{"enable":true,"id":"<RULE-BR1>","rule":"bulk.example.com","type":"domain"}]},{"enable":false,"id":"30303030","interface":"eth1","name":"bulk-2"},{"enable":false,"id":"40404040","lists":[{"id":"41414141","url":"https://example.com/list.txt"}],"name":"s1-renamed"}]}
 STATUS 200
 BODY {"groups":[{"active":"eth0","cloudflare":false,"devices":{"allow":[],"deny":[]},"enable":false,"id":"10101010","interface":"eth0","lists":[],"live":false,"liveReason":"disabled","name":"bulk-1","resolve":{"fallback":true,"server":"","tunnel":true},"resolver":{"health":{"fallbacks":0,"last":0,"reason":"","resting":false,"since":"<LIVE>","total":0,"window":600},"servers":[],"source":"none"},"rules":[{"enable":true,"id":"<RULE-BR1>","rule":"bulk.example.com","type":"domain"}]},{"active":"eth1","cloudflare":false,"devices":{"allow":[],"deny":[]},"enable":false,"id":"30303030","interface":"eth1","lists":[],"live":false,"liveReason":"disabled","name":"bulk-2","resolve":{"fallback":true,"server":"","tunnel":true},"resolver":{"health":{"fallbacks":0,"last":0,"reason":"","resting":false,"since":"<LIVE>","total":0,"window":600},"servers":[],"source":"none"},"rules":[]},{"active":"","cloudflare":false,"devices":{"allow":[],"deny":[]},"enable":false,"id":"40404040","interface":"","lists":[{"id":"41414141","interval":86400,"lastUpdate":0,"rulesTotal":0,"savedUrl":"","sync":{"cachedAt":0,"error":"","lastCheck":0,"progress":null,"state":"idle"},"url":"https://example.com/list.txt"}],"live":false,"liveReason":"disabled","name":"s1-renamed","resolve":{"fallback":true,"server":"","tunnel":true},"resolver":{"health":{"fallbacks":0,"last":0,"reason":"","resting":false,"since":"<LIVE>","total":0,"window":600},"servers":[],"source":"none"},"rules":[]}]}
 ---
-STEP 32 GET /api/v1/groups
+STEP 31 GET /api/v1/groups
 STATUS 200
 BODY {"groups":[{"active":"eth0","cloudflare":false,"devices":{"allow":[],"deny":[]},"enable":false,"id":"10101010","interface":"eth0","lists":[],"live":false,"liveReason":"disabled","name":"bulk-1","resolve":{"fallback":true,"server":"","tunnel":true},"resolver":{"health":{"fallbacks":0,"last":0,"reason":"","resting":false,"since":"<LIVE>","total":0,"window":600},"servers":[],"source":"none"}},{"active":"eth1","cloudflare":false,"devices":{"allow":[],"deny":[]},"enable":false,"id":"30303030","interface":"eth1","lists":[],"live":false,"liveReason":"disabled","name":"bulk-2","resolve":{"fallback":true,"server":"","tunnel":true},"resolver":{"health":{"fallbacks":0,"last":0,"reason":"","resting":false,"since":"<LIVE>","total":0,"window":600},"servers":[],"source":"none"}},{"active":"","cloudflare":false,"devices":{"allow":[],"deny":[]},"enable":false,"id":"40404040","interface":"","lists":[{"id":"41414141","interval":86400,"lastUpdate":0,"rulesTotal":0,"savedUrl":"","sync":{"cachedAt":0,"error":"","lastCheck":0,"progress":null,"state":"idle"},"url":"https://example.com/list.txt"}],"live":false,"liveReason":"disabled","name":"s1-renamed","resolve":{"fallback":true,"server":"","tunnel":true},"resolver":{"health":{"fallbacks":0,"last":0,"reason":"","resting":false,"since":"<LIVE>","total":0,"window":600},"servers":[],"source":"none"}}]}
 ---
-STEP 33 PUT /api/v1/groups
+STEP 32 PUT /api/v1/groups
 REQBODY {}
 STATUS 400
 BODY {"error":"<ERR>"}
 ---
-STEP 34 GET /api/v1/groups/list/preview
+STEP 33 GET /api/v1/groups/list/preview
 STATUS 400
 BODY {"error":"<ERR>"}
 ---
-STEP 35 GET /api/v1/groups/list/preview?url=http://127.0.0.1:18099/list.txt
+STEP 34 GET /api/v1/groups/list/preview?url=http://127.0.0.1:18099/list.txt
 STATUS 200
 BODY {"byType":{"namespace":2},"dropped":0,"rules":[{"enable":true,"id":"<PREVIEWRULE-0>","rule":"one.example","type":"namespace"},{"enable":true,"id":"<PREVIEWRULE-1>","rule":"two.example","type":"namespace"}],"total":2,"unconstrained":0}
 ---
-STEP 36 GET /api/v1/groups/list/preview?url=http://127.0.0.1:1/nope
+STEP 35 GET /api/v1/groups/list/preview?url=http://127.0.0.1:1/nope
 STATUS 502
 BODY {"error":"<ERR>"}
 ---
-STEP 37 POST /api/v1/groups/deadbeef/lists/41414141/sync
+STEP 36 POST /api/v1/groups/deadbeef/lists/41414141/sync
 STATUS 404
 BODY {"error":"<ERR>"}
 ---
-STEP 38 POST /api/v1/groups/40404040/lists/deadbeef/sync
+STEP 37 POST /api/v1/groups/40404040/lists/deadbeef/sync
 STATUS 404
 BODY {"error":"<ERR>"}
 ---
-STEP 39 POST /api/v1/groups/40404040/lists/41414141/sync
+STEP 38 POST /api/v1/groups/40404040/lists/41414141/sync
 REQBODY {"url":"http://127.0.0.1:18099/list.txt"}
 STATUS 202
 BODY {"active":"","cloudflare":false,"devices":{"allow":[],"deny":[]},"enable":false,"id":"40404040","interface":"","lists":[{"id":"41414141","interval":86400,"lastUpdate":0,"rulesTotal":0,"savedUrl":"","sync":{"cachedAt":0,"error":"","lastCheck":0,"progress":{"bytes":0,"stage":"fetch","total":0},"state":"queued"},"url":"http://127.0.0.1:18099/list.txt"}],"live":false,"liveReason":"disabled","name":"s1-renamed","resolve":{"fallback":true,"server":"","tunnel":true},"resolver":{"health":{"fallbacks":0,"last":0,"reason":"","resting":false,"since":"<LIVE>","total":0,"window":600},"servers":[],"source":"none"}}
 ---
-STEP 40 GET /api/v1/groups
+STEP 39 GET /api/v1/groups
 STATUS 200
 BODY {"groups":[{"active":"eth0","cloudflare":false,"devices":{"allow":[],"deny":[]},"enable":false,"id":"10101010","interface":"eth0","lists":[],"live":false,"liveReason":"disabled","name":"bulk-1","resolve":{"fallback":true,"server":"","tunnel":true},"resolver":{"health":{"fallbacks":0,"last":0,"reason":"","resting":false,"since":"<LIVE>","total":0,"window":600},"servers":[],"source":"none"}},{"active":"eth1","cloudflare":false,"devices":{"allow":[],"deny":[]},"enable":false,"id":"30303030","interface":"eth1","lists":[],"live":false,"liveReason":"disabled","name":"bulk-2","resolve":{"fallback":true,"server":"","tunnel":true},"resolver":{"health":{"fallbacks":0,"last":0,"reason":"","resting":false,"since":"<LIVE>","total":0,"window":600},"servers":[],"source":"none"}},{"active":"","cloudflare":false,"devices":{"allow":[],"deny":[]},"enable":false,"id":"40404040","interface":"","lists":[{"id":"41414141","interval":86400,"lastUpdate":"<TS>","rulesTotal":2,"savedUrl":"","sync":{"cachedAt":0,"error":"","lastCheck":"<TS>","progress":null,"state":"idle"},"url":"http://127.0.0.1:18099/list.txt"}],"live":false,"liveReason":"disabled","name":"s1-renamed","resolve":{"fallback":true,"server":"","tunnel":true},"resolver":{"health":{"fallbacks":0,"last":0,"reason":"","resting":false,"since":"<LIVE>","total":0,"window":600},"servers":[],"source":"none"}}]}
 ---
-STEP 41 GET /api/v1/groups/40404040/lists/41414141/rules
+STEP 40 GET /api/v1/groups/40404040/lists/41414141/rules
 STATUS 200
 BODY {"matched":2,"offset":0,"rules":[{"enable":true,"id":"<SUBRULE-0>","rule":"one.example","type":"namespace"},{"enable":true,"id":"<SUBRULE-1>","rule":"two.example","type":"namespace"}],"total":2}
 ---
-STEP 42 GET /api/v1/groups/40404040/lists/deadbeef/rules
+STEP 41 GET /api/v1/groups/40404040/lists/deadbeef/rules
 STATUS 404
 BODY {"error":"<ERR>"}
 ---
-STEP 43 POST /api/v1/groups/40404040/sync
+STEP 42 POST /api/v1/groups/40404040/sync
 STATUS 202
 BODY {"active":"","cloudflare":false,"devices":{"allow":[],"deny":[]},"enable":false,"id":"40404040","interface":"","lists":[{"id":"41414141","interval":86400,"lastUpdate":"<TS>","rulesTotal":2,"savedUrl":"","sync":{"cachedAt":0,"error":"","lastCheck":"<TS>","progress":{"bytes":0,"stage":"fetch","total":0},"state":"queued"},"url":"http://127.0.0.1:18099/list.txt"}],"live":false,"liveReason":"disabled","name":"s1-renamed","resolve":{"fallback":true,"server":"","tunnel":true},"resolver":{"health":{"fallbacks":0,"last":0,"reason":"","resting":false,"since":"<LIVE>","total":0,"window":600},"servers":[],"source":"none"}}
 ---
-STEP 44 POST /api/v1/groups/deadbeef/sync
+STEP 43 POST /api/v1/groups/deadbeef/sync
 STATUS 404
 BODY {"error":"<ERR>"}
 ---
-STEP 45 GET /api/v1/groups/40404040/sync/events
+STEP 44 GET /api/v1/groups/40404040/sync/events
 STATUS 200
 BODY {"events":["done"]}
 ---
-STEP 46 GET /api/v1/groups/deadbeef/sync/events
+STEP 45 GET /api/v1/groups/deadbeef/sync/events
 STATUS 404
 BODY {"error":"<ERR>"}
 ---
-STEP 47 DELETE /api/v1/groups/40404040
+STEP 46 DELETE /api/v1/groups/40404040
 STATUS 200
 BODY <empty>
 ---
-STEP 48 DELETE /api/v1/groups/40404040
+STEP 47 DELETE /api/v1/groups/40404040
 STATUS 404
 BODY {"error":"<ERR>"}
 ---
-STEP 49 GET /api/v1/groups
+STEP 48 GET /api/v1/groups
 STATUS 200
 BODY {"groups":[{"active":"eth0","cloudflare":false,"devices":{"allow":[],"deny":[]},"enable":false,"id":"10101010","interface":"eth0","lists":[],"live":false,"liveReason":"disabled","name":"bulk-1","resolve":{"fallback":true,"server":"","tunnel":true},"resolver":{"health":{"fallbacks":0,"last":0,"reason":"","resting":false,"since":"<LIVE>","total":0,"window":600},"servers":[],"source":"none"}},{"active":"eth1","cloudflare":false,"devices":{"allow":[],"deny":[]},"enable":false,"id":"30303030","interface":"eth1","lists":[],"live":false,"liveReason":"disabled","name":"bulk-2","resolve":{"fallback":true,"server":"","tunnel":true},"resolver":{"health":{"fallbacks":0,"last":0,"reason":"","resting":false,"since":"<LIVE>","total":0,"window":600},"servers":[],"source":"none"}}]}
 ---
-STEP 50 GET /api/v1/tunnels
+STEP 49 GET /api/v1/tunnels
 STATUS 200
 BODY {"tunnels":[]}
 ---
-STEP 51 PUT /api/v1/tunnels
+STEP 50 PUT /api/v1/tunnels
 REQBODY {}
 STATUS 400
 BODY {"error":"must be a list","field":"tunnels","tunnel":null}
 ---
-STEP 52 PUT /api/v1/tunnels
+STEP 51 PUT /api/v1/tunnels
 REQBODY {"tunnels":[{"device":"eth0","enable":false,"id":"t1"}]}
 STATUS 400
-BODY {"error":"must start with tunvless or opkgtun","field":"device","tunnel":"t1"}
+BODY {"error":"must start with tunvless","field":"device","tunnel":"t1"}
 ---
-STEP 53 PUT /api/v1/tunnels
+STEP 52 PUT /api/v1/tunnels
 REQBODY {"tunnels":[{"description":"PRAW-1","device":"tunvless0","exclude":["0000000b:NL-1"],"filter":"^(A|NL-.*)$","id":"t1","order":["0000000b:NL-2"],"sources":[{"id":"0000000a","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"},{"headers":{"X-Device-OS":""},"id":"0000000b","interval":3600,"kind":"subscription","name":"Stub","url":"http://127.0.0.1:18099/tunnels-sub.txt?token=fake"}]},{"device":"tunvless1","enable":false,"id":"t2","sources":[{"id":"0000000c","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"}],"uplink":{"kind":"tunnel","ref":"t1"}}]}
 STATUS 200
-BODY {"restarted":["tunvless0"],"tunnels":[{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"PRAW-1","desync":false,"device":"tunvless0","enable":true,"exclude":["0000000b:NL-1"],"failback":true,"filter":"^(A|NL-.*)$","id":"t1","inbounds":[],"interval":60,"order":["0000000b:NL-2"],"routerPolicies":false,"silence":20,"sources":[{"id":"0000000a","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"},{"headers":{"X-Device-OS":""},"id":"0000000b","interval":3600,"kind":"subscription","name":"Stub","url":"http://127.0.0.1:18099/tunnels-sub.txt?token=fake"}],"uplink":{"kind":"auto","ref":""}},{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"","desync":false,"device":"tunvless1","enable":false,"exclude":[],"failback":true,"filter":"","id":"t2","inbounds":[],"interval":60,"order":[],"routerPolicies":false,"silence":20,"sources":[{"id":"0000000c","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"}],"uplink":{"kind":"tunnel","ref":"t1"}}],"updated":[]}
+BODY {"restarted":["tunvless0"],"tunnels":[{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"PRAW-1","desync":false,"device":"tunvless0","enable":true,"exclude":["0000000b:NL-1"],"failback":true,"filter":"^(A|NL-.*)$","id":"t1","inbounds":[],"interval":60,"order":["0000000b:NL-2"],"silence":20,"sources":[{"id":"0000000a","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"},{"headers":{"X-Device-OS":""},"id":"0000000b","interval":3600,"kind":"subscription","name":"Stub","url":"http://127.0.0.1:18099/tunnels-sub.txt?token=fake"}],"uplink":{"kind":"auto","ref":""}},{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"","desync":false,"device":"tunvless1","enable":false,"exclude":[],"failback":true,"filter":"","id":"t2","inbounds":[],"interval":60,"order":[],"silence":20,"sources":[{"id":"0000000c","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"}],"uplink":{"kind":"tunnel","ref":"t1"}}],"updated":[]}
 ---
-STEP 54 PUT /api/v1/tunnels
+STEP 53 PUT /api/v1/tunnels
 REQBODY {"tunnels":[{"description":"PRAW-1","device":"tunvless0","exclude":["0000000b:NL-1"],"filter":"^(A|NL-.*)$","id":"t1","order":["0000000b:NL-2"],"sources":[{"id":"0000000a","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"},{"headers":{"X-Device-OS":""},"id":"0000000b","interval":3600,"kind":"subscription","name":"Stub","url":"http://127.0.0.1:18099/tunnels-sub.txt?token=fake"}]},{"device":"tunvless1","enable":false,"id":"t2","sources":[{"id":"0000000c","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"}],"uplink":{"kind":"tunnel","ref":"t1"}},{"device":"opkgtun2","enable":false,"id":"t3","sources":[{"id":"0000000d","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"}]}]}
-STATUS 200
-BODY {"restarted":[],"tunnels":[{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"PRAW-1","desync":false,"device":"tunvless0","enable":true,"exclude":["0000000b:NL-1"],"failback":true,"filter":"^(A|NL-.*)$","id":"t1","inbounds":[],"interval":60,"order":["0000000b:NL-2"],"routerPolicies":false,"silence":20,"sources":[{"id":"0000000a","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"},{"headers":{"X-Device-OS":""},"id":"0000000b","interval":3600,"kind":"subscription","name":"Stub","url":"http://127.0.0.1:18099/tunnels-sub.txt?token=fake"}],"uplink":{"kind":"auto","ref":""}},{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"","desync":false,"device":"tunvless1","enable":false,"exclude":[],"failback":true,"filter":"","id":"t2","inbounds":[],"interval":60,"order":[],"routerPolicies":false,"silence":20,"sources":[{"id":"0000000c","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"}],"uplink":{"kind":"tunnel","ref":"t1"}},{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"","desync":false,"device":"opkgtun2","enable":false,"exclude":[],"failback":true,"filter":"","id":"t3","inbounds":[],"interval":60,"order":[],"routerPolicies":false,"silence":20,"sources":[{"id":"0000000d","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"}],"uplink":{"kind":"auto","ref":""}}],"updated":[]}
+STATUS 400
+BODY {"error":"must start with tunvless","field":"device","tunnel":"t3"}
 ---
-STEP 55 GET /api/v1/tunnels
+STEP 54 GET /api/v1/tunnels
 STATUS 200
-BODY {"tunnels":[{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"PRAW-1","desync":false,"device":"tunvless0","enable":true,"exclude":["0000000b:NL-1"],"failback":true,"filter":"^(A|NL-.*)$","id":"t1","inbounds":[],"interval":60,"order":["0000000b:NL-2"],"routerPolicies":false,"silence":20,"sources":[{"id":"0000000a","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"},{"headers":{"X-Device-OS":""},"id":"0000000b","interval":3600,"kind":"subscription","name":"Stub","url":"http://127.0.0.1:18099/tunnels-sub.txt?token=fake"}],"uplink":{"kind":"auto","ref":""}},{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"","desync":false,"device":"tunvless1","enable":false,"exclude":[],"failback":true,"filter":"","id":"t2","inbounds":[],"interval":60,"order":[],"routerPolicies":false,"silence":20,"sources":[{"id":"0000000c","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"}],"uplink":{"kind":"tunnel","ref":"t1"}},{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"","desync":false,"device":"opkgtun2","enable":false,"exclude":[],"failback":true,"filter":"","id":"t3","inbounds":[],"interval":60,"order":[],"routerPolicies":false,"silence":20,"sources":[{"id":"0000000d","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"}],"uplink":{"kind":"auto","ref":""}}]}
+BODY {"tunnels":[{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"PRAW-1","desync":false,"device":"tunvless0","enable":true,"exclude":["0000000b:NL-1"],"failback":true,"filter":"^(A|NL-.*)$","id":"t1","inbounds":[],"interval":60,"order":["0000000b:NL-2"],"silence":20,"sources":[{"id":"0000000a","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"},{"headers":{"X-Device-OS":""},"id":"0000000b","interval":3600,"kind":"subscription","name":"Stub","url":"http://127.0.0.1:18099/tunnels-sub.txt?token=fake"}],"uplink":{"kind":"auto","ref":""}},{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"","desync":false,"device":"tunvless1","enable":false,"exclude":[],"failback":true,"filter":"","id":"t2","inbounds":[],"interval":60,"order":[],"silence":20,"sources":[{"id":"0000000c","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"}],"uplink":{"kind":"tunnel","ref":"t1"}}]}
 ---
-STEP 56 GET /api/v1/tunnels/state
+STEP 55 GET /api/v1/tunnels/state
 STATUS 200
-BODY {"tunnels":[{"active":["A"],"backoffS":"<LIVE>","device":"tunvless0","enable":true,"groups":[],"id":"t1","inbounds":[],"lastExit":"<LIVE>","nodes":[{"check":null,"key":"0000000b:NL-2","name":"NL-2","since":"<LIVE>","skipReason":"","source":"Stub","state":"reserve"},{"check":null,"key":"0000000a:A","name":"A","since":"<LIVE>","skipReason":"","source":"link","state":"active"},{"check":null,"key":"0000000b:NL-1","name":"NL-1","since":"<LIVE>","skipReason":"","source":"Stub","state":"excluded"}],"rxBps":"<LIVE>","since":"<LIVE>","status":"up","subscriptions":[{"error":"","fetching":false,"lastOk":"<LIVE>","lastTry":"<LIVE>","name":"Stub","nodes":3,"usage":null}],"tcpOff":"","tcpPort":0,"tcpSkipped":[],"txBps":"<LIVE>","uplinkOk":true,"why":""},{"active":[],"backoffS":"<LIVE>","device":"tunvless1","enable":false,"groups":[],"id":"t2","inbounds":[],"lastExit":"<LIVE>","nodes":[{"check":null,"key":"0000000c:A","name":"A","since":"<LIVE>","skipReason":"","source":"link","state":"reserve"}],"rxBps":"<LIVE>","since":"<LIVE>","status":"off","subscriptions":[],"tcpOff":"","tcpPort":0,"tcpSkipped":[],"txBps":"<LIVE>","uplinkOk":true,"why":""},{"active":[],"backoffS":"<LIVE>","device":"opkgtun2","enable":false,"groups":[],"id":"t3","inbounds":[],"lastExit":"<LIVE>","nodes":[{"check":null,"key":"0000000d:A","name":"A","since":"<LIVE>","skipReason":"","source":"link","state":"reserve"}],"router":{"error":"this build cannot reach the router","name":"OpkgTun2","policies":{"error":"","state":"off"},"saved":true,"state":"failed"},"rxBps":"<LIVE>","since":"<LIVE>","status":"off","subscriptions":[],"tcpOff":"","tcpPort":0,"tcpSkipped":[],"txBps":"<LIVE>","uplinkOk":true,"why":""}]}
+BODY {"tunnels":[{"active":["A"],"backoffS":"<LIVE>","device":"tunvless0","enable":true,"groups":[],"id":"t1","inbounds":[],"lastExit":"<LIVE>","nodes":[{"check":null,"key":"0000000b:NL-2","name":"NL-2","since":"<LIVE>","skipReason":"","source":"Stub","state":"reserve"},{"check":null,"key":"0000000a:A","name":"A","since":"<LIVE>","skipReason":"","source":"link","state":"active"},{"check":null,"key":"0000000b:NL-1","name":"NL-1","since":"<LIVE>","skipReason":"","source":"Stub","state":"excluded"}],"rxBps":"<LIVE>","since":"<LIVE>","status":"up","subscriptions":[{"error":"","fetching":false,"lastOk":"<LIVE>","lastTry":"<LIVE>","name":"Stub","nodes":3,"usage":null}],"tcpOff":"","tcpPort":0,"tcpSkipped":[],"txBps":"<LIVE>","uplinkOk":true,"why":""},{"active":[],"backoffS":"<LIVE>","device":"tunvless1","enable":false,"groups":[],"id":"t2","inbounds":[],"lastExit":"<LIVE>","nodes":[{"check":null,"key":"0000000c:A","name":"A","since":"<LIVE>","skipReason":"","source":"link","state":"reserve"}],"rxBps":"<LIVE>","since":"<LIVE>","status":"off","subscriptions":[],"tcpOff":"","tcpPort":0,"tcpSkipped":[],"txBps":"<LIVE>","uplinkOk":true,"why":""}]}
 ---
-STEP 57 POST /api/v1/tunnels/preview
+STEP 56 POST /api/v1/tunnels/preview
 REQBODY {"tunnel":{"description":"PRAW-1","device":"tunvless0","exclude":[],"filter":"^(NL|DE)-","id":"t1","order":["0000000b:DE-1"],"sources":[{"id":"0000000a","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"},{"headers":{"X-Device-OS":""},"id":"0000000b","interval":3600,"kind":"subscription","name":"Stub","url":"http://127.0.0.1:18099/tunnels-sub.txt?token=fake"}]}}
 STATUS 200
 BODY {"matched":4,"nodes":[{"excluded":false,"isNew":false,"key":"0000000b:DE-1","name":"DE-1","overCap":false,"skipReason":"","source":"Stub"},{"excluded":false,"isNew":true,"key":"0000000a:A","name":"A","overCap":false,"skipReason":"","source":"link"},{"excluded":false,"isNew":true,"key":"0000000b:NL-1","name":"NL-1","overCap":false,"skipReason":"","source":"Stub"},{"excluded":false,"isNew":true,"key":"0000000b:NL-2","name":"NL-2","overCap":false,"skipReason":"","source":"Stub"}],"subscriptions":[{"cached":true,"name":"Stub"}],"total":4}
 ---
-STEP 58 POST /api/v1/tunnels/preview
+STEP 57 POST /api/v1/tunnels/preview
 REQBODY {"tunnel":{"description":"PRAW-1","device":"tunvless0","exclude":[],"filter":"(","id":"t1","order":["0000000b:DE-1"],"sources":[{"id":"0000000a","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"},{"headers":{"X-Device-OS":""},"id":"0000000b","interval":3600,"kind":"subscription","name":"Stub","url":"http://127.0.0.1:18099/tunnels-sub.txt?token=fake"}]}}
 STATUS 400
 BODY {"error":"a POSIX extended regular expression under 1024 bytes","field":"filter","tunnel":"t1"}
 ---
-STEP 59 POST /api/v1/tunnels/probe
+STEP 58 POST /api/v1/tunnels/probe
 REQBODY {"id":"t1"}
 STATUS 200
 BODY {"nodes":[{"firstByteMs":20,"handshakeMs":10,"key":"0000000b:NL-2","ok":true,"why":""},{"firstByteMs":21,"handshakeMs":11,"key":"0000000a:A","ok":true,"why":""},{"firstByteMs":22,"handshakeMs":12,"key":"0000000b:NL-1","ok":true,"why":""}]}
 ---
-STEP 60 POST /api/v1/tunnels/probe
+STEP 59 POST /api/v1/tunnels/probe
 REQBODY {"id":"zz"}
 STATUS 404
 BODY {"error":"<ERR>"}
 ---
-STEP 61 POST /api/v1/tunnels/t1/refresh
+STEP 60 POST /api/v1/tunnels/t1/refresh
 STATUS 202
 BODY {"queued":true}
 ---
-STEP 62 POST /api/v1/tunnels/t2/refresh
+STEP 61 POST /api/v1/tunnels/t2/refresh
 STATUS 202
 BODY {"queued":false}
 ---
-STEP 63 POST /api/v1/tunnels/zz/refresh
+STEP 62 POST /api/v1/tunnels/zz/refresh
 STATUS 404
 BODY {"error":"<ERR>"}
 ---
-STEP 64 POST /api/v1/tunnels/t2/restart
+STEP 63 POST /api/v1/tunnels/t2/restart
 STATUS 409
 BODY {"error":"<ERR>"}
 ---
-STEP 65 POST /api/v1/tunnels/zz/restart
+STEP 64 POST /api/v1/tunnels/zz/restart
 STATUS 404
 BODY {"error":"<ERR>"}
 ---
-STEP 66 POST /api/v1/tunnels/t1/restart
+STEP 65 POST /api/v1/tunnels/t1/restart
 STATUS 202
 BODY {"queued":true}
 ---
-STEP 67 GET /api/v1/tunnels/t1/desync
+STEP 66 GET /api/v1/tunnels/t1/desync
 STATUS 409
 BODY {"error":"<ERR>"}
 ---
-STEP 68 GET /api/v1/tunnels/zz/desync
+STEP 67 GET /api/v1/tunnels/zz/desync
 STATUS 404
 BODY {"error":"<ERR>"}
 ---
-STEP 69 POST /api/v1/tunnels/t1/desync/clear
+STEP 68 POST /api/v1/tunnels/t1/desync/clear
 STATUS 409
 BODY {"error":"<ERR>"}
 ---
-STEP 70 POST /api/v1/tunnels/zz/desync/clear
+STEP 69 POST /api/v1/tunnels/zz/desync/clear
 STATUS 404
 BODY {"error":"<ERR>"}
 ---
-STEP 71 PUT /api/v1/tunnels
+STEP 70 PUT /api/v1/tunnels
 REQBODY {"tunnels":[{"description":"PRAW-1","device":"tunvless0","exclude":["0000000b:NL-1"],"filter":"^(A|NL-.*)$","id":"t1","inbounds":[{"listen":"lo","node":"0000000a:A","password":"p","port":18096,"user":"u"},{"listen":"lo","node":"0000000b:NL-2","port":18097}],"order":["0000000b:NL-2"],"sources":[{"id":"0000000a","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"},{"headers":{"X-Device-OS":""},"id":"0000000b","interval":3600,"kind":"subscription","name":"Stub","url":"http://127.0.0.1:18099/tunnels-sub.txt?token=fake"}]},{"device":"tunvless1","enable":false,"id":"t2","sources":[{"id":"0000000c","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"}],"uplink":{"kind":"tunnel","ref":"t1"}}]}
 STATUS 200
-BODY {"restarted":[],"tunnels":[{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"PRAW-1","desync":false,"device":"tunvless0","enable":true,"exclude":["0000000b:NL-1"],"failback":true,"filter":"^(A|NL-.*)$","id":"t1","inbounds":[{"listen":"lo","node":"0000000a:A","password":"p","port":18096,"user":"u"},{"listen":"lo","node":"0000000b:NL-2","password":"","port":18097,"user":""}],"interval":60,"order":["0000000b:NL-2"],"routerPolicies":false,"silence":20,"sources":[{"id":"0000000a","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"},{"headers":{"X-Device-OS":""},"id":"0000000b","interval":3600,"kind":"subscription","name":"Stub","url":"http://127.0.0.1:18099/tunnels-sub.txt?token=fake"}],"uplink":{"kind":"auto","ref":""}},{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"","desync":false,"device":"tunvless1","enable":false,"exclude":[],"failback":true,"filter":"","id":"t2","inbounds":[],"interval":60,"order":[],"routerPolicies":false,"silence":20,"sources":[{"id":"0000000c","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"}],"uplink":{"kind":"tunnel","ref":"t1"}}],"updated":[]}
+BODY {"restarted":[],"tunnels":[{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"PRAW-1","desync":false,"device":"tunvless0","enable":true,"exclude":["0000000b:NL-1"],"failback":true,"filter":"^(A|NL-.*)$","id":"t1","inbounds":[{"listen":"lo","node":"0000000a:A","password":"p","port":18096,"user":"u"},{"listen":"lo","node":"0000000b:NL-2","password":"","port":18097,"user":""}],"interval":60,"order":["0000000b:NL-2"],"silence":20,"sources":[{"id":"0000000a","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"},{"headers":{"X-Device-OS":""},"id":"0000000b","interval":3600,"kind":"subscription","name":"Stub","url":"http://127.0.0.1:18099/tunnels-sub.txt?token=fake"}],"uplink":{"kind":"auto","ref":""}},{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"","desync":false,"device":"tunvless1","enable":false,"exclude":[],"failback":true,"filter":"","id":"t2","inbounds":[],"interval":60,"order":[],"silence":20,"sources":[{"id":"0000000c","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"}],"uplink":{"kind":"tunnel","ref":"t1"}}],"updated":[]}
 ---
-STEP 72 GET /api/v1/tunnels
+STEP 71 GET /api/v1/tunnels
 STATUS 200
-BODY {"tunnels":[{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"PRAW-1","desync":false,"device":"tunvless0","enable":true,"exclude":["0000000b:NL-1"],"failback":true,"filter":"^(A|NL-.*)$","id":"t1","inbounds":[{"listen":"lo","node":"0000000a:A","password":"p","port":18096,"user":"u"},{"listen":"lo","node":"0000000b:NL-2","password":"","port":18097,"user":""}],"interval":60,"order":["0000000b:NL-2"],"routerPolicies":false,"silence":20,"sources":[{"id":"0000000a","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"},{"headers":{"X-Device-OS":""},"id":"0000000b","interval":3600,"kind":"subscription","name":"Stub","url":"http://127.0.0.1:18099/tunnels-sub.txt?token=fake"}],"uplink":{"kind":"auto","ref":""}},{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"","desync":false,"device":"tunvless1","enable":false,"exclude":[],"failback":true,"filter":"","id":"t2","inbounds":[],"interval":60,"order":[],"routerPolicies":false,"silence":20,"sources":[{"id":"0000000c","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"}],"uplink":{"kind":"tunnel","ref":"t1"}}]}
+BODY {"tunnels":[{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"PRAW-1","desync":false,"device":"tunvless0","enable":true,"exclude":["0000000b:NL-1"],"failback":true,"filter":"^(A|NL-.*)$","id":"t1","inbounds":[{"listen":"lo","node":"0000000a:A","password":"p","port":18096,"user":"u"},{"listen":"lo","node":"0000000b:NL-2","password":"","port":18097,"user":""}],"interval":60,"order":["0000000b:NL-2"],"silence":20,"sources":[{"id":"0000000a","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"},{"headers":{"X-Device-OS":""},"id":"0000000b","interval":3600,"kind":"subscription","name":"Stub","url":"http://127.0.0.1:18099/tunnels-sub.txt?token=fake"}],"uplink":{"kind":"auto","ref":""}},{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"","desync":false,"device":"tunvless1","enable":false,"exclude":[],"failback":true,"filter":"","id":"t2","inbounds":[],"interval":60,"order":[],"silence":20,"sources":[{"id":"0000000c","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"}],"uplink":{"kind":"tunnel","ref":"t1"}}]}
 ---
-STEP 73 GET /api/v1/tunnels/state
+STEP 72 GET /api/v1/tunnels/state
 STATUS 200
 BODY {"t1":[{"port":"int","rxBps":"int","state":"str","txBps":"int","why":"str"},{"port":"int","rxBps":"int","state":"str","txBps":"int","why":"str"}],"t2":[]}
 ---
-STEP 74 PUT /api/v1/tunnels
+STEP 73 PUT /api/v1/tunnels
 REQBODY {"tunnels":[{"description":"PRAW-1","device":"tunvless0","exclude":["0000000b:NL-1"],"filter":"^(A|NL-.*)$","id":"t1","inbounds":[{"listen":"lo","node":"0000000a:A","password":"p","port":18096,"user":"u"},{"listen":"eth9","node":"0000000b:NL-2","port":18097}],"order":["0000000b:NL-2"],"sources":[{"id":"0000000a","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"},{"headers":{"X-Device-OS":""},"id":"0000000b","interval":3600,"kind":"subscription","name":"Stub","url":"http://127.0.0.1:18099/tunnels-sub.txt?token=fake"}]},{"device":"tunvless1","enable":false,"id":"t2","sources":[{"id":"0000000c","kind":"link","link":"vless://00000000-0000-4000-8000-000000000001@a.example.invalid:443?security=none#A"}],"uplink":{"kind":"tunnel","ref":"t1"}}]}
 STATUS 400
 BODY {"error":"eth9 is not a LAN interface of the running app.link (a saved change needs a restart)","field":"inbounds[1].listen","tunnel":"t1"}
 ---
-STEP 75 PUT /api/v1/tunnels
+STEP 74 PUT /api/v1/tunnels
 REQBODY {"tunnels":[{"desync":true,"device":"tunvless0","enable":false,"id":"d1"}]}
 STATUS 200
-BODY {"restarted":[],"tunnels":[{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"","desync":true,"device":"tunvless0","enable":false,"exclude":[],"failback":true,"filter":"","id":"d1","inbounds":[],"interval":60,"order":[],"routerPolicies":false,"silence":20,"sources":[],"uplink":{"kind":"auto","ref":""}}],"updated":[]}
+BODY {"restarted":[],"tunnels":[{"active":1,"advanced":{"ca":"","fingerprint":"","insecure":false,"kernelTcp":false,"timeout":8},"by":"connection","description":"","desync":true,"device":"tunvless0","enable":false,"exclude":[],"failback":true,"filter":"","id":"d1","inbounds":[],"interval":60,"order":[],"silence":20,"sources":[],"uplink":{"kind":"auto","ref":""}}],"updated":[]}
 ---
-STEP 76 GET /api/v1/tunnels/d1/desync
+STEP 75 GET /api/v1/tunnels/d1/desync
 STATUS 200
 BODY {"keys":[]}
 ---
-STEP 77 POST /api/v1/tunnels/d1/desync/clear
+STEP 76 POST /api/v1/tunnels/d1/desync/clear
 STATUS 204
 BODY <empty>
 ---
-STEP 78 PUT /api/v1/tunnels
+STEP 77 PUT /api/v1/tunnels
 REQBODY {"tunnels":[]}
 STATUS 200
 BODY {"restarted":[],"tunnels":[],"updated":[]}
 ---
-STEP 79 GET /api/v1/tunnels/state
+STEP 78 GET /api/v1/tunnels/state
 STATUS 200
 BODY {"tunnels":[]}
 ---
-STEP 80 GET /api/v1/tunnels/headers
+STEP 79 GET /api/v1/tunnels/headers
 STATUS 200
-BODY {"headers":[{"name":"User-Agent","value":"firc/unattached"},{"name":"X-HWID","value":"0123456789abcdef"},{"name":"X-Device-OS","value":"KeeneticOS"}]}
+BODY {"headers":[{"name":"User-Agent","value":"firc/unattached"},{"name":"X-HWID","value":"0123456789abcdef"},{"name":"X-Device-OS","value":"Linux"},{"name":"X-Ver-OS","value":"13"},{"name":"X-Device-Model","value":"VMware Virtual Platform"}]}
 ---
-STEP 81 GET /api/v1/auth
+STEP 80 GET /api/v1/auth
 STATUS 200
 BODY {"enabled":true}
 ---

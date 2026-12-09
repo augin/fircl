@@ -10,7 +10,6 @@ on:
       - 'src/backend-c/**'
       - 'src/tunvless/**'
       - 'files/**'
-      - 'tools/ci/entware-package/**'
       - 'tools/ci/**'
       - '.github/workflows/check-c.yml'
   # A push of more than 1000 commits gets no diff, so path filters run nothing: dispatch by hand.
@@ -33,88 +32,96 @@ jobs:
       - name: Install tooling
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-tidy cppcheck busybox-static libpcre2-dev libyaml-dev libmnl-dev libcjson-dev libcurl4-openssl-dev zlib1g-dev
+          sudo apt-get install -y clang-tidy cppcheck libpcre2-dev libyaml-dev libmnl-dev libcjson-dev libcurl4-openssl-dev zlib1g-dev
 
       - name: Build (warnings as errors)
         working-directory: src/backend-c
         run: make CFLAGS_EXTRA=-Werror
 
-      - name: The Keenetic build is the one that ships
-        working-directory: src/backend-c
-        run: |
-          # every shipped binary is built with ENTWARE_KN=1; own build dir keeps build/host intact
-          make -s BUILD=kn ENTWARE_KN=1 CFLAGS_EXTRA=-Werror FIRC_TARGET=mipsel-3.4_kn FIRC_REVISION=3 all
-          want="unattached firc-flavour=entware_kn target=mipsel-3.4_kn revision=3"
-          test "$(build/kn/fircd --version)" = "$want"
-          strings build/kn/fircd | grep -qxF "$want"
-
-      - name: The netfilter.d hook posts to the daemon's socket path
+      - name: The Debian package files agree with the daemon's paths
         run: |
           set -eu
-          run_dir=$(sed -n 's|^#define FIRC_APP_RUN_DIR "\(.*\)"|\1|p' src/backend-c/include/firc/paths.h | head -1)
-          hook=$(sed -n 's|^SOCKET_PATH="\(.*\)"|\1|p' files/entware_kn/etc/ndm/netfilter.d/100-firc)
-          test "$hook" = "$run_dir/firc.sock" || { echo "100-firc posts to $hook, the daemon listens at $run_dir/firc.sock" >&2; exit 1; }
-          for f in files/entware_kn/etc/init.d/S99firc files/entware_kn/etc/ndm/netfilter.d/100-firc; do
-            if grep -nE '^[[:space:]]*(RUNDIR|SOCK|INITDIR|PROBE|SOCKET_PATH)=' "$f" | grep -qF '${'; then
-              echo "$f: spell it \$RUNDIR, not \${RUNDIR}: this gate resolves the simple form only" >&2; exit 1
-            fi
-            # these lines are eval'd below: allow-list their shape, a blacklist misses redirections
-            if grep -E '^[[:space:]]*(RUNDIR|SOCK|INITDIR|PROBE|SOCKET_PATH)=' "$f" \
-                 | sed 's|^[[:space:]]*||' \
-                 | grep -qvE '^(RUNDIR|SOCK|INITDIR|PROBE|SOCKET_PATH)="?(\$(RUNDIR|INITDIR))?[A-Za-z0-9_./-]*"?$'; then
-              echo "$f: a path assignment may only be a literal and \$RUNDIR/\$INITDIR, with nothing after it (a trailing comment included)" >&2
-              exit 1
-            fi
-          done
-          take_paths() {
-            sed -n -E 's@^(RUNDIR|SOCK|INITDIR|PROBE|SOCKET_PATH)=@p_\1=@p' "$1" \
-              | sed -e 's@\$RUNDIR@${p_RUNDIR}@g' -e 's@\$INITDIR@${p_INITDIR}@g'
+          paths=src/backend-c/include/firc/paths.h
+          unit=files/debian/lib/systemd/system/firc.service
+          deb=files/debian/_deb
+
+          macro() { # the literal of #define NAME "value"
+            sed -n "s|^#define $1 \"\(.*\)\"|\1|p" "$paths" | head -1
           }
-          eval "$(take_paths files/entware_kn/etc/init.d/S99firc)"
-          init_RUNDIR="${p_RUNDIR:-}"; init_SOCK="${p_SOCK:-}"; init_INITDIR="${p_INITDIR:-}"
-          unset p_RUNDIR p_SOCK p_INITDIR p_PROBE p_SOCKET_PATH
-          eval "$(take_paths files/entware_kn/etc/ndm/netfilter.d/100-firc)"
-          hook_PROBE="${p_PROBE:-}"; hook_INITDIR="${p_INITDIR:-}"
-          test "${init_SOCK:-}" = "$run_dir/firc.sock" || { echo "S99firc probes ${init_SOCK:-(none)}, the daemon listens at $run_dir/firc.sock" >&2; exit 1; }
-          test "${init_RUNDIR:-}" = "$run_dir" || { echo "S99firc's RUNDIR is ${init_RUNDIR:-(none)}, the daemon's run dir is $run_dir" >&2; exit 1; }
-          initdir="${init_INITDIR:-}"
-          test -n "$initdir" || { echo "S99firc has no INITDIR" >&2; exit 1; }
-          # the hook's cache lives under INITDIR: `fircd --purge` removes the run dir whole
-          case "${hook_PROBE:-}" in
-            "$initdir"/*) ;;
-            *) echo "100-firc caches at '${hook_PROBE:-(none)}'; it must be under S99firc's INITDIR $initdir" >&2; exit 1 ;;
+
+          run_dir=$(macro FIRC_APP_RUN_DIR)
+          test -n "$run_dir" || { echo "paths.h has no FIRC_APP_RUN_DIR" >&2; exit 1; }
+
+          # the API socket is the run dir's firc.sock, and nothing may spell it differently
+          sock_def=$(sed -n 's|^#define FIRC_SOCK_PATH \(.*\)$|\1|p' "$paths")
+          case "$sock_def" in
+            'FIRC_APP_RUN_DIR "'*'"') ;;
+            *) echo "FIRC_SOCK_PATH must be FIRC_APP_RUN_DIR followed by a literal, is '$sock_def'" >&2; exit 1 ;;
           esac
-          test "${hook_INITDIR:-}" = "$initdir" \
-            || { echo "100-firc's INITDIR is '${hook_INITDIR:-(none)}', S99firc's is $initdir" >&2; exit 1; }
-          # the init script's own state lives under INITDIR too
-          for v in LOOPPID STOPPED FIRSTRUN; do
-            val=$(sed -n "s|^$v=\"\{0,1\}\(.*\)|\1|p" files/entware_kn/etc/init.d/S99firc | head -1)
-            case "$val" in
-              '$INITDIR/'*) ;;
-              *) echo "S99firc's $v is '$val'; it must live under \$INITDIR" >&2; exit 1 ;;
+          sock=$(eval "printf '%s' ${sock_def//FIRC_APP_RUN_DIR/\$run_dir}")
+          test "$sock" = "$run_dir/firc.sock" || { echo "the daemon listens at $sock, not at $run_dir/firc.sock" >&2; exit 1; }
+
+          # the unit starts the packaged daemon; its directories are the daemon's run and state dirs
+          unit_name=$(basename "$unit")
+          rt=$(sed -n 's|^RuntimeDirectory=||p' "$unit")
+          test -n "$rt" || { echo "$unit has no RuntimeDirectory" >&2; exit 1; }
+          test "$run_dir" = "/run/$rt" \
+            || { echo "$unit's RuntimeDirectory is /run/$rt, the daemon's run dir is $run_dir" >&2; exit 1; }
+          grep -q '^ExecStart=/usr/bin/fircd$' "$unit" || { echo "$unit does not start /usr/bin/fircd" >&2; exit 1; }
+          state=$(sed -n 's|^StateDirectory=||p' "$unit")
+          test -n "$state" || { echo "$unit has no StateDirectory" >&2; exit 1; }
+          state_dir="/var/lib/$state"
+
+          # every state path the daemon keeps lives under the unit's state dir
+          for m in FIRC_TUNNELS_CACHE_DIR FIRC_LISTS_CACHE_DIR FIRC_UPDATE_DIR FIRC_HWID_PATH; do
+            v=$(macro "$m")
+            test -n "$v" || { echo "paths.h has no $m" >&2; exit 1; }
+            case "$v" in
+              "$state_dir"/*) ;;
+              *) echo "$m is $v; it must live under $state_dir" >&2; exit 1 ;;
             esac
           done
-          grep -q 'INITDIR/\.socat-warned' files/entware_kn/etc/init.d/S99firc \
-            || { echo "S99firc's socat warning marker must live under \$INITDIR" >&2; exit 1; }
-          # the package's removal takes INITDIR with it
-          grep -qE "rm -rf +\"?$initdir\"?( |$)" files/entware/_ipk/control/prerm \
-            || { echo "prerm does not remove S99firc's INITDIR $initdir" >&2; exit 1; }
-          # every path the hook names is under one of the two ("HTTP/1.1" is not a path)
-          for named in $(sed 's|#.*||' files/entware_kn/etc/ndm/netfilter.d/100-firc \
-                           | grep -oE '/[A-Za-z_][A-Za-z0-9._/-]*' | sort -u); do
-            case "$named" in
-              /tmp|/tmp/*|/opt|/opt/*|/etc|/etc/*|/var|/var/*|/usr|/usr/*|/dev|/dev/*|/run|/run/*|/proc|/proc/*|/sys|/sys/*|/bin|/bin/*|/sbin|/sbin/*|/lib|/lib/*|/root|/root/*|/mnt|/mnt/*|/nonexistent|/nonexistent/*) ;;
-              *) continue ;;
-            esac
-            case "$named" in
-              /dev/null|/nonexistent/*) ;;  # the socat probe and its sink
-              "$run_dir"|"$run_dir"/*) ;;
-              "$initdir"|"$initdir"/*) ;;
-              *) echo "100-firc names '$named'; it may only name the daemon's run dir $run_dir and S99firc's INITDIR $initdir" >&2; exit 1 ;;
-            esac
+
+          # the removal takes with it exactly what the daemon keeps
+          grep -q 'fircd --purge' "$deb/prerm" || { echo "prerm does not purge the rules" >&2; exit 1; }
+          for m in FIRC_TUNNELS_CACHE_DIR FIRC_LISTS_CACHE_DIR FIRC_UPDATE_DIR; do
+            v=$(macro "$m")
+            grep -qF "rm -rf $v" "$deb/prerm" || { echo "prerm leaves $v behind" >&2; exit 1; }
           done
-          test "$initdir" != "$run_dir" && case "$initdir" in "$run_dir"/*) false ;; *) true ;; esac \
-            || { echo "INITDIR $initdir must not be the daemon's run dir $run_dir or inside it: a purge removes that" >&2; exit 1; }
+          grep -qF "rm -f $(macro FIRC_HWID_PATH)" "$deb/prerm" || { echo "prerm leaves the hardware id behind" >&2; exit 1; }
+          grep -qE "rm -rf +\"?$state_dir\"?( |$)" "$deb/postrm" || { echo "postrm purge leaves $state_dir behind" >&2; exit 1; }
+          grep -qE "rm -rf +\"?$run_dir\"?( |$)" "$deb/postrm" || { echo "postrm purge leaves $run_dir behind" >&2; exit 1; }
+
+          # the scripts drive the unit the package installs
+          grep -q "systemctl restart $unit_name" "$deb/postinst" || { echo "postinst does not restart $unit_name" >&2; exit 1; }
+          grep -q "systemctl stop $unit_name" "$deb/prerm" || { echo "prerm does not stop $unit_name" >&2; exit 1; }
+          grep -q "systemctl disable $unit_name" "$deb/postrm" || { echo "postrm does not disable $unit_name" >&2; exit 1; }
+
+          # every path the scripts name is one of the daemon's own ("HTTP/1.1" is not a path)
+          conf_dir=$(macro FIRC_APP_CONF_DIR)
+          for f in "$deb/postinst" "$deb/prerm" "$deb/postrm"; do
+            for named in $(sed 's|#.*||' "$f" | grep -oE '/[A-Za-z_][A-Za-z0-9._/-]*' | sort -u); do
+              case "$named" in
+                /tmp|/tmp/*|/etc|/etc/*|/var|/var/*|/usr|/usr/*|/dev|/dev/*|/run|/run/*|/proc|/proc/*|/sys|/sys/*|/bin|/bin/*|/sbin|/sbin/*|/lib|/lib/*) ;;
+                *) continue ;;
+              esac
+              case "$named" in
+                "$conf_dir"|"$conf_dir"/*) ;;
+                "$state_dir"|"$state_dir"/*) ;;
+                "$run_dir"|"$run_dir"/*) ;;
+                /usr/bin/fircd) ;;
+                /dev/null) ;;  # the scripts' sink
+                /run/systemd|/run/systemd/*) ;;  # the probe for a booted systemd
+                *) echo "$f names '$named'; it may only name the daemon's conf dir $conf_dir, state dir $state_dir, run dir $run_dir, /usr/bin/fircd, /dev/null and /run/systemd" >&2; exit 1 ;;
+              esac
+            done
+          done
+
+          # the conffiles are the configs the payload ships
+          for f in "$conf_dir/firc.conf" "$conf_dir/groups.yaml"; do
+            grep -qxF "$f" "$deb/conffiles" || { echo "$f is not a conffile" >&2; exit 1; }
+            test -f "files/common$f" || { echo "the payload is missing $f" >&2; exit 1; }
+          done
 
       - name: Signals are blocked before the daemon starts a thread
         run: |
@@ -202,28 +209,11 @@ jobs:
           print(f"signals blocked at main.c:{block}, first thread start at main.c:{first}")
           PY
 
-      - name: The SDK feed's maintainer scripts mirror the ipk control files
+      - name: The shipped scripts parse
         run: |
           set -eu
-          # compare escaped: every $ of a control file must be $$ in the define, or make eats it
-          tmp=$(mktemp -d)
-          for s in files/entware/_ipk/control/*; do
-            s=${s##*/}
-            awk -v s="$s" '$0 == "define Package/firc/" s { on = 1; next } on && $0 == "endef" { exit } on { print }' \
-              tools/ci/entware-package/Makefile > "$tmp/define.$s"
-            sed 's/\$/$$/g' "files/entware/_ipk/control/$s" > "$tmp/escaped.$s"
-            diff -u "$tmp/escaped.$s" "$tmp/define.$s" \
-              || { echo "tools/ci/entware-package/Makefile's $s drifted from files/entware/_ipk/control/$s (every \$ must be \$\$ there)" >&2; exit 1; }
-          done
-          for d in $(sed -n 's|^define Package/firc/\([a-z-]*\)$|\1|p' tools/ci/entware-package/Makefile | grep -vE '^(description|install)$'); do
-            test -f "files/entware/_ipk/control/$d" || { echo "tools/ci/entware-package/Makefile defines $d that files/entware/_ipk/control/ lacks" >&2; exit 1; }
-          done
-          # the scripts must parse under Entware's busybox ash
-          for f in files/entware_kn/etc/init.d/S99firc files/entware_kn/etc/ndm/netfilter.d/100-firc files/entware/_ipk/control/prerm files/entware/_ipk/control/postinst; do
+          for f in files/debian/_deb/* $(find files -name '*.sh' | sort); do
             sh -n "$f" || { echo "$f does not parse" >&2; exit 1; }
-            command -v busybox > /dev/null \
-              || { echo "busybox is not installed: the target shell is not being checked" >&2; exit 1; }
-            busybox sh -n "$f" || { echo "$f does not parse under busybox ash" >&2; exit 1; }
           done
 
       - name: Routing code calls no capture reader
@@ -232,55 +222,50 @@ jobs:
           # routing must never depend on what the capture reads; nm output goes to files so a failure is not hidden
           set -o pipefail
 
-          # both builds: reader code under FIRC_ENTWARE_KN is invisible without it
-          for build in host kn; do
-            [ "$build" = kn ] && kn=ENTWARE_KN=1 || kn=
+          nm "build/host/fircd" > "$RUNNER_TEMP/syms"
+          grep -q ' T firc_tap_rules_install' "$RUNNER_TEMP/syms" || {
+            echo "build/host/fircd does not carry the tap's rules"; exit 1;
+          }
+          # the readers must be linked, or an absent symbol would pass the check
+          grep -q ' T firc_tls_client_hello_sni' "$RUNNER_TEMP/syms" || {
+            echo "build/host/fircd does not carry the tap's readers"; exit 1;
+          }
+          grep -q ' T firc_tap_drain$' "$RUNNER_TEMP/syms" || {
+            echo "build/host/fircd does not carry the capture's drain"; exit 1;
+          }
 
-            nm "build/$build/fircd" > "$RUNNER_TEMP/syms.$build"
-            grep -q ' T firc_tap_rules_install' "$RUNNER_TEMP/syms.$build" || {
-              echo "build/$build/fircd does not carry the tap's rules"; exit 1;
-            }
-            # the readers must be linked, or an absent symbol would pass the check
-            grep -q ' T firc_tls_client_hello_sni' "$RUNNER_TEMP/syms.$build" || {
-              echo "build/$build/fircd does not carry the tap's readers"; exit 1;
-            }
-            grep -q ' T firc_tap_drain$' "$RUNNER_TEMP/syms.$build" || {
-              echo "build/$build/fircd does not carry the capture's drain"; exit 1;
-            }
+          # reader symbols come from the build (TAP_SRCS, TAP_CFG_SRCS), so a new reader is covered
+          objs=$(make -s print-TAP_OBJS)
+          nm --defined-only $objs > "$RUNNER_TEMP/readers"
+          readers=$(awk '$2 == "T" { print $3 }' "$RUNNER_TEMP/readers" | sort -u)
+          test -n "$readers" || { echo "no reader symbols found: the check is empty"; exit 1; }
 
-            # reader symbols come from the build (TAP_SRCS, TAP_CFG_SRCS), so a new reader is covered
-            objs=$(make -s BUILD=$build $kn print-TAP_OBJS)
-            nm --defined-only $objs > "$RUNNER_TEMP/readers.$build"
-            readers=$(awk '$2 == "T" { print $3 }' "$RUNNER_TEMP/readers.$build" | sort -u)
-            test -n "$readers" || { echo "no reader symbols found: the check is empty"; exit 1; }
+          # the routing layers, found recursively; src/tap/ is excluded (taprules.c is the daemon's)
+          routing=$(find build/host/src/dns build/host/src/netfilter \
+                         build/host/src/rules build/host/src/fakeip -name '*.o')
+          test -n "$routing" || { echo "no routing objects found: the check is empty"; exit 1; }
+          nm --undefined-only $routing > "$RUNNER_TEMP/routing"
+          # one space-separated line: the case match below needs " $sym "
+          called=$(awk '$1 == "U" { print $2 }' "$RUNNER_TEMP/routing" | sort -u | tr '\n' ' ')
+          test -n "$called" || { echo "no undefined symbols found: the check is empty"; exit 1; }
 
-            # the routing layers, found recursively; src/tap/ is excluded (taprules.c is the daemon's)
-            routing=$(find build/$build/src/dns build/$build/src/netfilter \
-                           build/$build/src/rules build/$build/src/fakeip -name '*.o')
-            test -n "$routing" || { echo "no routing objects found: the check is empty"; exit 1; }
-            nm --undefined-only $routing > "$RUNNER_TEMP/routing.$build"
-            # one space-separated line: the case match below needs " $sym "
-            called=$(awk '$1 == "U" { print $2 }' "$RUNNER_TEMP/routing.$build" | sort -u | tr '\n' ' ')
-            test -n "$called" || { echo "no undefined symbols found: the check is empty"; exit 1; }
-
-            for sym in $readers; do
-              case " $called " in
-                *" $sym "*)
-                  echo "a routing layer calls $sym: routing must not depend on what the capture reads"
-                  exit 1
-                  ;;
-              esac
-            done
-
-            # not covered: the DNS hint reaches the watcher by a function pointer, its writes go through api/app.c
-            objs=$(make -s BUILD=$build $kn print-AUTOLIST_OBJS)
-            test -n "$objs" || { echo "no autolist objects found: the check is empty"; exit 1; }
-            nm --undefined-only $objs > "$RUNNER_TEMP/autolist.$build"
-            if grep -E ' (firc_nfcommit_|firc_ct_|firc_ipset_|firc_rtnl_|firc_setnl_)' "$RUNNER_TEMP/autolist.$build"; then
-              echo "the automatic list calls a routing writer: its output must be configuration only"
-              exit 1
-            fi
+          for sym in $readers; do
+            case " $called " in
+              *" $sym "*)
+                echo "a routing layer calls $sym: routing must not depend on what the capture reads"
+                exit 1
+                ;;
+            esac
           done
+
+          # not covered: the DNS hint reaches the watcher by a function pointer, its writes go through api/app.c
+          objs=$(make -s print-AUTOLIST_OBJS)
+          test -n "$objs" || { echo "no autolist objects found: the check is empty"; exit 1; }
+          nm --undefined-only $objs > "$RUNNER_TEMP/autolist"
+          if grep -E ' (firc_nfcommit_|firc_ct_|firc_ipset_|firc_rtnl_|firc_setnl_)' "$RUNNER_TEMP/autolist"; then
+            echo "the automatic list calls a routing writer: its output must be configuration only"
+            exit 1
+          fi
           # not covered: decisions outside these four dirs, static inline readers, data passed instead of calls
 
       - name: Unit tests
@@ -358,7 +343,7 @@ jobs:
       - name: Install libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libpcre2-dev libyaml-dev libmnl-dev libcjson-dev libcurl4-openssl-dev zlib1g-dev socat
+          sudo apt-get install -y libpcre2-dev libyaml-dev libmnl-dev libcjson-dev libcurl4-openssl-dev zlib1g-dev python3 curl
 
       - name: Load the legacy tables fircd writes through x_tables
         run: sudo modprobe -a iptable_nat ip6table_nat iptable_filter ip6table_filter iptable_mangle ip6table_mangle
@@ -386,81 +371,6 @@ jobs:
           make CROSS_COMPILE=mipsel-linux-gnu- CFLAGS_EXTRA=-Werror
           # no feed sysroot here, so only the dependency-free firc-dnstool is built
           file build/cross-mipsel-linux-gnu/firc-dnstool | grep -q MIPS
-
-  mips_be_tests:
-    name: Unit tests (big-endian mips, qemu-user)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      SDK_ASSET: entware-sdk-mips-3.4_gcc-8.4.0_glibc-2.27.Linux-x86_64
-      SDK_TAG: v2026.07.04
-      SDK_SHA256: 48e6d2712841d62d98e34b25888159254b84c7cf86bc00fdb258a4b97ac8445a
-      SDK_HOME: ${{ github.workspace }}/.mips-sdk
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-
-      - name: Install host packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y qemu-user-static zstd rsync gawk unzip libncurses-dev
-
-      - name: Restore SDK with built dependencies
-        id: sdk_cache
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ env.SDK_HOME }}
-          key: mips-sdk-${{ env.SDK_ASSET }}-${{ env.SDK_TAG }}-${{ hashFiles('tools/ci/entware-package/Makefile', 'tools/ci/entware-sdk/feeds.conf') }}-2
-
-      - name: Fetch SDK
-        if: steps.sdk_cache.outputs.cache-hit != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p "$SDK_HOME"
-          cd "$SDK_HOME"
-          gh release download "$SDK_TAG" -R ownik/entware-sdk -p "$SDK_ASSET.tar.zst"
-          echo "$SDK_SHA256  $SDK_ASSET.tar.zst" | sha256sum -c -
-          tar --zstd -xf "$SDK_ASSET.tar.zst"
-          rm "$SDK_ASSET.tar.zst"
-
-      - name: Build library dependencies
-        if: steps.sdk_cache.outputs.cache-hit != 'true'
-        run: |
-          feed="$SDK_HOME/feed"
-          mkdir -p "$feed/firc" "$SDK_HOME/shim"
-          cp tools/ci/entware-package/Makefile "$feed/firc/Makefile"
-          printf 'FIRC_VERSION:=0.0.0\nFIRC_RELEASE:=1\nFIRC_TARGET:=mips-3.4_kn\n' > "$feed/firc/version.mk"
-          mkdir -p src/frontend/dist
-          tar -czf "$feed/firc/firc-source.tar.gz" --transform "s,^,firc-0.0.0/," LICENSE files src/backend-c src/tunvless src/frontend/dist
-          printf '#!/bin/sh\ncase "$1" in -V|--version) echo "Python 2.7.18" >&2; exit 0 ;; esac\nexit 127\n' > "$SDK_HOME/shim/python2"
-          cp "$SDK_HOME/shim/python2" "$SDK_HOME/shim/python2.7"
-          chmod +x "$SDK_HOME/shim/python2" "$SDK_HOME/shim/python2.7"
-          cd "$SDK_HOME/$SDK_ASSET"
-          cp "$GITHUB_WORKSPACE/tools/ci/entware-sdk/feeds.conf" feeds.conf
-          echo "src-link action $feed/" >> feeds.conf
-          export PATH="$SDK_HOME/shim:$PATH"
-          ./scripts/feeds update -a
-          make defconfig
-          ./scripts/feeds install -p action -f firc
-          for p in yaml pcre2 libmnl cjson curl; do
-            make "package/$p/compile" -j"$(nproc)"
-          done
-
-      - name: Save SDK with built dependencies
-        if: steps.sdk_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ env.SDK_HOME }}
-          key: ${{ steps.sdk_cache.outputs.cache-primary-key }}
-
-      - name: Build and run unit tests under qemu
-        run: |
-          sdk="$SDK_HOME/$SDK_ASSET"
-          tc=$(echo "$sdk"/staging_dir/toolchain-mips_*)
-          export CROSS_COMPILE="$tc/bin/mips-openwrt-linux-gnu-"
-          export SYSROOT=$(echo "$sdk"/staging_dir/target-mips_*)
-          sh tools/ci/mips-qemu-tests.sh
 
   tunvless:
     name: tunvless
@@ -501,7 +411,7 @@ jobs:
             libc: mipsel
             skip: ""
           # qemu-user truncates TCP_INFO to an int and byte-swaps it on big-endian guests, so
-          # tunnelmatch's node-abort checks cannot pass under qemu-mips
+          # tunnelmatch's node-abort checks cannot pass on a big-endian guest
           - arch: mips
             libc: mips
             skip: tunnelmatch

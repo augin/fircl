@@ -4,11 +4,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef enum { ENTRY_ADDR, ENTRY_POLICY, ENTRY_MAC } entry_kind_t;
+typedef enum { ENTRY_ADDR, ENTRY_MAC } entry_kind_t;
 
 typedef struct entry {
     entry_kind_t kind;
-    char *policy;   /* owned, ENTRY_POLICY */
     firc_ip_t addr; /* ENTRY_ADDR */
     uint8_t prefix;
     firc_mac_t mac; /* ENTRY_MAC, never all zero */
@@ -22,13 +21,12 @@ struct firc_devsel {
 };
 
 static const char WHY_MAC[] = "is not a MAC address (mac:aa:bb:cc:dd:ee:ff)";
-static const char WHY_POLICY[] = "names no policy";
 static const char WHY_MAPPED[] = "is a v4-mapped prefix shorter than /96, which covers no client";
-static const char WHY_OTHER[] = "is neither an address, a prefix, policy:<name> nor mac:<address>";
+static const char WHY_OTHER[] = "is neither an address, a prefix nor mac:<address>";
 static const char WHY_NOMEM[] = "could not be checked (out of memory)";
 
 static void entries_free(entry_t *e, size_t n) {
-    for (size_t i = 0; i < n; i++) { free(e[i].policy); }
+    (void)n;
     free(e);
 }
 
@@ -77,18 +75,6 @@ static firc_err_t parse_entry(const char *text, entry_t *out, const char **why) 
         out->kind = ENTRY_MAC;
         return FIRC_OK;
     }
-    size_t plen = strlen(FIRC_DEVSEL_POLICY_PREFIX);
-    if (strncmp(text, FIRC_DEVSEL_POLICY_PREFIX, plen) == 0) {
-        const char *name = text + plen;
-        size_t nlen = strlen(name);
-        if (nlen == 0 || name[0] == ' ' || name[nlen - 1] == ' ') {
-            *why = WHY_POLICY;
-            return FIRC_ERR_INVAL;
-        }
-        out->kind = ENTRY_POLICY;
-        out->policy = strdup(name);
-        return out->policy != NULL ? FIRC_OK : FIRC_ERR_NOMEM;
-    }
     out->kind = ENTRY_ADDR;
     bool ok;
     if (strchr(text, '/') != NULL) {
@@ -121,7 +107,6 @@ const char *firc_devsel_entry_why(const char *entry) {
     entry_t e;
     const char *why = NULL;
     firc_err_t err = parse_entry(entry, &e, &why);
-    free(e.policy);
     /* NULL means accepted; an entry that could not even be checked (OOM) is refused, not accepted. */
     if (err == FIRC_OK) { return NULL; }
     return err == FIRC_ERR_INVAL ? why : WHY_NOMEM;
@@ -141,15 +126,9 @@ firc_err_t firc_devsel_entry_parse(const char *text, firc_devsel_entry_t *out) {
     entry_t e;
     const char *why = NULL;
     firc_err_t err = parse_entry(text, &e, &why);
-    if (err != FIRC_OK) {
-        free(e.policy);
-        return err;
-    }
+    if (err != FIRC_OK) { return err; }
     memset(out, 0, sizeof(*out));
     switch (e.kind) {
-    case ENTRY_POLICY:
-        out->kind = FIRC_DEVSEL_POLICY;
-        break;
     case ENTRY_MAC:
         out->kind = FIRC_DEVSEL_MAC;
         break;
@@ -160,8 +139,6 @@ firc_err_t firc_devsel_entry_parse(const char *text, firc_devsel_entry_t *out) {
     out->addr = e.addr;
     out->prefix = e.prefix;
     out->mac = e.mac;
-    out->policy = e.kind == ENTRY_POLICY ? text + strlen(FIRC_DEVSEL_POLICY_PREFIX) : NULL;
-    free(e.policy);
     return FIRC_OK;
 }
 
@@ -216,7 +193,7 @@ bool firc_devsel_prefix_covers(const firc_ip_t *net, uint8_t prefix, const firc_
     return (net->b[full] & mask) == (addr->b[full] & mask);
 }
 
-/* The client plus every other address of it the firmware knows. */
+/* The client plus every other address of it the system knows. */
 typedef struct {
     firc_ip_t addrs[FIRC_DEVSEL_MAX_DEVICE_ADDRS];
     size_t n;
@@ -231,13 +208,9 @@ static void device_of(const firc_ip_t *client, firc_devsel_device_fn device, voi
     out->n += device(client, out->addrs + 1, FIRC_DEVSEL_MAX_DEVICE_ADDRS - 1, &out->mac, ud);
 }
 
-static bool list_matches(const entry_t *e, size_t n, const firc_ip_t *client, const device_t *dev,
-                         firc_devsel_policy_fn policy, void *ud) {
+static bool list_matches(const entry_t *e, size_t n, const device_t *dev) {
     for (size_t i = 0; i < n; i++) {
         switch (e[i].kind) {
-        case ENTRY_POLICY:
-            if (policy != NULL && policy(e[i].policy, client, ud)) { return true; }
-            break;
         case ENTRY_MAC:
             /* never all zero (firc_mac_parse), so an unknown host never matches */
             if (memcmp(e[i].mac.b, dev->mac.b, sizeof(dev->mac.b)) == 0) { return true; }
@@ -252,22 +225,21 @@ static bool list_matches(const entry_t *e, size_t n, const firc_ip_t *client, co
     return false;
 }
 
-bool firc_devsel_allows(const firc_devsel_t *s, const firc_ip_t *client, firc_devsel_policy_fn policy,
-                        firc_devsel_device_fn device, void *ud) {
+bool firc_devsel_allows(const firc_devsel_t *s, const firc_ip_t *client, firc_devsel_device_fn device, void *ud) {
     if (s == NULL || client == NULL || client->len == 0) { return true; }
     if (s->n_allow == 0 && s->n_deny == 0) { return true; } /* every device: no table lookup */
     device_t dev;
     device_of(client, device, ud, &dev);
-    if (list_matches(s->deny, s->n_deny, client, &dev, policy, ud)) { return false; }
+    if (list_matches(s->deny, s->n_deny, &dev)) { return false; }
     if (s->n_allow == 0) { return true; }
-    return list_matches(s->allow, s->n_allow, client, &dev, policy, ud);
+    return list_matches(s->allow, s->n_allow, &dev);
 }
 
 bool firc_devsel_is_empty(const firc_devsel_t *s) {
     return s == NULL || (s->n_allow == 0 && s->n_deny == 0);
 }
 
-bool firc_devsel_names_a_policy_or_mac(const firc_devsel_t *s) {
+bool firc_devsel_names_a_mac(const firc_devsel_t *s) {
     if (s == NULL) { return false; }
     for (size_t i = 0; i < s->n_allow; i++) { if (s->allow[i].kind != ENTRY_ADDR) { return true; } }
     for (size_t i = 0; i < s->n_deny; i++) { if (s->deny[i].kind != ENTRY_ADDR) { return true; } }

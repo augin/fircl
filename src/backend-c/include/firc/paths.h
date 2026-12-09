@@ -3,70 +3,13 @@
 
 #include <stdlib.h>
 
-#if defined(FIRC_PLATFORM_ENTWARE)
-
-#ifndef FIRC_APP_SHARE_DIR
-#define FIRC_APP_SHARE_DIR "/opt/usr/share/firc"
-#endif
-#ifndef FIRC_APP_CONF_DIR
-#define FIRC_APP_CONF_DIR "/opt/etc/firc"
-#endif
-/* Run dir (tmpfs): pool file, instance lock, API socket; the netfilter.d hook and S99firc repeat the socket path. */
-#ifndef FIRC_APP_RUN_DIR
-#define FIRC_APP_RUN_DIR "/tmp/firc"
-#endif
-#ifndef FIRC_SOCK_PATH
-#define FIRC_SOCK_PATH FIRC_APP_RUN_DIR "/firc.sock"
-#endif
-#ifndef FIRC_PASSWD_FILE
-#define FIRC_PASSWD_FILE "/opt/etc/passwd"
-#endif
-#ifndef FIRC_SHADOW_FILE
-#define FIRC_SHADOW_FILE "/opt/etc/shadow"
-#endif
-/* Run by POST /api/v1/system/restart; its boot loop watches the daemon only in the first five minutes of uptime. */
-#ifndef FIRC_INIT_SCRIPT
-#define FIRC_INIT_SCRIPT "/opt/etc/init.d/S99firc"
-#endif
-#ifndef FIRC_TUNVLESS_BIN
-#define FIRC_TUNVLESS_BIN "/opt/bin/tunvless"
-#endif
-#ifndef FIRC_TUNNELS_CACHE_DIR
-#define FIRC_TUNNELS_CACHE_DIR "/opt/var/lib/firc/tunnels"
-#endif
-#ifndef FIRC_LISTS_CACHE_DIR
-#define FIRC_LISTS_CACHE_DIR "/opt/var/lib/firc/lists"
-#endif
-#ifndef FIRC_UPDATE_DIR
-#define FIRC_UPDATE_DIR "/opt/var/lib/firc/update"
-#endif
-#ifndef FIRC_HWID_PATH
-#define FIRC_HWID_PATH "/opt/var/lib/firc/hwid"
-#endif
-#ifndef FIRC_RCI_TOKEN_PATH
-#define FIRC_RCI_TOKEN_PATH "/opt/var/lib/firc/rci-token"
-#endif
-#ifndef FIRC_OPKGTUN_INTENT_PATH
-#define FIRC_OPKGTUN_INTENT_PATH "/opt/var/lib/firc/opkgtun"
-#endif
-#ifndef FIRC_NDMC_BIN
-#define FIRC_NDMC_BIN "/bin/ndmc"
-#endif
-#ifndef FIRC_SH_BIN
-#define FIRC_SH_BIN "/opt/bin/sh"
-#endif
-#ifndef FIRC_OPKG_BIN
-#define FIRC_OPKG_BIN "/opt/bin/opkg"
-#endif
-
-#else
-
 #ifndef FIRC_APP_SHARE_DIR
 #define FIRC_APP_SHARE_DIR "/usr/share/firc"
 #endif
 #ifndef FIRC_APP_CONF_DIR
 #define FIRC_APP_CONF_DIR "/etc/firc"
 #endif
+/* Run dir (tmpfs): pool file, instance lock, API socket. */
 #ifndef FIRC_APP_RUN_DIR
 #define FIRC_APP_RUN_DIR "/run/firc"
 #endif
@@ -79,11 +22,12 @@
 #ifndef FIRC_SHADOW_FILE
 #define FIRC_SHADOW_FILE "/etc/shadow"
 #endif
+/* Run by POST /api/v1/system/restart; restarts the firc.service systemd unit. */
 #ifndef FIRC_INIT_SCRIPT
-#define FIRC_INIT_SCRIPT "/opt/etc/init.d/S99firc"
+#define FIRC_INIT_SCRIPT "/usr/bin/systemctl"
 #endif
 #ifndef FIRC_TUNVLESS_BIN
-#define FIRC_TUNVLESS_BIN "tunvless"
+#define FIRC_TUNVLESS_BIN "/usr/bin/tunvless"
 #endif
 #ifndef FIRC_TUNNELS_CACHE_DIR
 #define FIRC_TUNNELS_CACHE_DIR "/var/lib/firc/tunnels"
@@ -97,26 +41,16 @@
 #ifndef FIRC_HWID_PATH
 #define FIRC_HWID_PATH "/var/lib/firc/hwid"
 #endif
-#ifndef FIRC_RCI_TOKEN_PATH
-#define FIRC_RCI_TOKEN_PATH "/var/lib/firc/rci-token"
-#endif
-#ifndef FIRC_OPKGTUN_INTENT_PATH
-#define FIRC_OPKGTUN_INTENT_PATH "/var/lib/firc/opkgtun"
-#endif
-#ifndef FIRC_NDMC_BIN
-#define FIRC_NDMC_BIN "ndmc"
-#endif
 #ifndef FIRC_SH_BIN
 #define FIRC_SH_BIN "/bin/sh"
 #endif
-#ifndef FIRC_OPKG_BIN
-#define FIRC_OPKG_BIN "/opt/bin/opkg"
-#endif
-
+/* Installs a downloaded release package; firc-update passes it the package path. */
+#ifndef FIRC_INSTALLER_BIN
+#define FIRC_INSTALLER_BIN "/usr/bin/dpkg"
 #endif
 
 #ifndef FIRC_IPERF3_BINS
-#define FIRC_IPERF3_BINS "/opt/bin/iperf3", "/usr/bin/iperf3"
+#define FIRC_IPERF3_BINS "/usr/bin/iperf3", "/bin/iperf3"
 #endif
 #ifndef FIRC_CONFIG_PATH
 #define FIRC_CONFIG_PATH FIRC_APP_CONF_DIR "/firc.conf"

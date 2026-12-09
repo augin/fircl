@@ -257,8 +257,8 @@ TEST get_answers_every_setting_typed(void) {
     ASSERT_EQ(NULL, item(s, "app.dnsProxy.disableFakePTR"));
     ASSERT_EQ(NULL, item(c, "app.dnsProxy.disableFakePTR"));
     ASSERT_STR_EQ("", item(s, "app.addressPool.v6.pool")->valuestring);
-    static const char *const br0[] = {"br0"};
-    ASSERT(strings_are(item(s, "app.link"), br0, 1));
+    static const char *const default_link[] = {"eth0"};
+    ASSERT(strings_are(item(s, "app.link"), default_link, 1));
     ASSERT_STR_EQ("live", item(c, "app.dnsProxy.upstream.address")->valuestring);
     ASSERT_STR_EQ("live", item(c, "app.dnsProxy.unmatchedTtl")->valuestring);
     ASSERT(cJSON_IsFalse(item(s, "app.dnsProxy.disableStats")));

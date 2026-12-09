@@ -41,7 +41,6 @@
     LEVELS,
     matches,
     matchesQuery,
-    namedHosts,
     sourceCounts,
     SOURCES,
     type Source,
@@ -92,7 +91,7 @@
 
   const filter = $derived({ sources, levels, group });
   const hiding = $derived(filtersHiding(filter));
-  const names = $derived(deviceNames(namedHosts(hosts.list, hosts.peers)));
+  const names = $derived(deviceNames(hosts.list));
   const sinceClear = $derived(cleared !== null && cleared.boot === journal.boot ? cleared : null);
   const held = $derived(
     sinceClear ? journal.events.filter((e) => e.seq > sinceClear.seq) : journal.events,

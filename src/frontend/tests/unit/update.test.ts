@@ -221,7 +221,11 @@ describe("landed", () => {
     installed: { version, revision, target: "mipsel-3.4_kn" },
     result,
   });
-  const r = (version: string, opkgExit = 0) => ({ version, opkgExit, finishedAt: 1791832000 });
+  const r = (version: string, installExit = 0) => ({
+    version,
+    installExit,
+    finishedAt: 1791832000,
+  });
 
   // Catches a tag compared with the bare installed version, so a -revN install reads as failed.
   it("matches a -rev tag on version and revision", () => {
@@ -245,7 +249,7 @@ describe("resultCurrent", () => {
   const at = (version: string, revision: number, tag: string): UpdateRes => ({
     ...res(null),
     installed: { version, revision, target: "mipsel-3.4_kn" },
-    result: { version: tag, opkgExit: 255, finishedAt: 1791832000 },
+    result: { version: tag, installExit: 255, finishedAt: 1791832000 },
   });
 
   // Catches a failed install of an older release still shown after a newer one was installed by hand.
@@ -278,7 +282,7 @@ describe("resultCurrent", () => {
   it("hides a success that is not the running release", () => {
     const ok = (version: string, tag: string): UpdateRes => {
       const r = at(version, 1, tag);
-      return { ...r, result: { ...r.result!, opkgExit: 0 } };
+      return { ...r, result: { ...r.result!, installExit: 0 } };
     };
     assert.strictEqual(resultCurrent(ok("0.3.0", "0.4.0")), false);
     assert.strictEqual(resultCurrent(ok("0.4.3-dev1", "v0.4.3")), false);
@@ -361,7 +365,7 @@ describe("updateStatus", () => {
     );
     assert.deepStrictEqual(
       updateStatus(
-        { ...res(check()), result: { version: "0.3.0", opkgExit: 255, finishedAt: 1 } },
+        { ...res(check()), result: { version: "0.3.0", installExit: 255, finishedAt: 1 } },
         idle,
       ),
       { kind: "not-installed", version: "0.3.0", code: 255 },

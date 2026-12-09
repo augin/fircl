@@ -8,8 +8,8 @@ const IFACES = [
   { id: "eth2.1", role: "other" },
   { id: "br0", name: "Home network", role: "lan" },
   { id: "nwg0", name: "WARP", role: "tunnel" },
-  { id: "ppp0", name: "Broadband", ndmsName: "PPPoE0", role: "wan" },
-  { id: "nwg2", ndmsName: "Wireguard2", role: "tunnel" },
+  { id: "ppp0", name: "Broadband", role: "wan" },
+  { id: "nwg2", name: "Wireguard2", role: "tunnel" },
   { id: "tunvless0", name: "VLESS tunnel", role: "tunnel" },
 ];
 
@@ -201,7 +201,7 @@ const ROUTER = [
   { id: "block" },
   { id: "nwg0", name: "WARP", role: "tunnel" },
   { id: "nwg1", name: "AmneziaWG NL", role: "tunnel" },
-  { id: "nwg2", ndmsName: "Wireguard2", role: "tunnel" },
+  { id: "nwg2", name: "Wireguard2", role: "tunnel" },
   { id: "wg0", name: "WireGuard Interface", role: "tunnel" },
   { id: "opkgtun10", name: "sing-box", role: "tunnel" },
   { id: "tunvless0", name: "PRAW-1", role: "tunnel" },

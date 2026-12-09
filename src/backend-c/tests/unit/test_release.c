@@ -6,12 +6,12 @@
 
 #include "firc/release.h"
 
-#define MIPSEL "mipsel-3.4_kn"
+#define AMD64 "amd64"
 #define HEX64 "aef6175063fc5bbcfd89200f92ad01b158edf2aae0eb43724e3b55a3eb832407"
-#define NAME030 "firc_0.3.0-1_entware_mipsel-3.4_kn.ipk"
+#define NAME030 "firc_0.3.0-1_amd64.deb"
 #define URL030 "https://github.com/hoaxisr/firc/releases/download/0.3.0/" NAME030
 
-static const firc_release_want_t WANT = {MIPSEL, FIRC_UPDATE_DOWNLOAD_PREFIX};
+static const firc_release_want_t WANT = {AMD64, FIRC_UPDATE_DOWNLOAD_PREFIX};
 
 static char json_buf[65536];
 static char asset_buf[4096];
@@ -163,9 +163,9 @@ TEST the_asset_name_carries_the_version_without_v_and_the_revision(void) {
     firc_version_t v;
     ASSERT(firc_version_parse_tag("v0.3.0-rev2", &v));
     char name[160];
-    size_t n = firc_release_asset_name(name, sizeof(name), &v, MIPSEL);
-    ASSERT_STR_EQ("firc_0.3.0-2_entware_mipsel-3.4_kn.ipk", name);
-    ASSERT_EQ(strlen("firc_0.3.0-2_entware_mipsel-3.4_kn.ipk"), n);
+    size_t n = firc_release_asset_name(name, sizeof(name), &v, AMD64);
+    ASSERT_STR_EQ("firc_0.3.0-2_amd64.deb", name);
+    ASSERT_EQ(strlen("firc_0.3.0-2_amd64.deb"), n);
     char text[32];
     firc_version_text(&v, text, sizeof(text));
     ASSERT_STR_EQ("0.3.0", text);
@@ -173,7 +173,7 @@ TEST the_asset_name_carries_the_version_without_v_and_the_revision(void) {
 }
 
 /* Catches: a wrong field name, an inverted digest decode, or selecting another target's asset. */
-TEST the_real_0_2_0_release_is_installable_for_mipsel(void) {
+TEST the_real_0_2_0_release_is_installable_for_amd64(void) {
     static const uint8_t digest[32] = {0xae, 0xf6, 0x17, 0x50, 0x63, 0xfc, 0x5b, 0xbc, 0xfd, 0x89, 0x20,
                                        0x0f, 0x92, 0xad, 0x01, 0xb1, 0x58, 0xed, 0xf2, 0xaa, 0xe0, 0xeb,
                                        0x43, 0x72, 0x4e, 0x3b, 0x55, 0xa3, 0xeb, 0x83, 0x24, 0x07};
@@ -192,10 +192,10 @@ TEST the_real_0_2_0_release_is_installable_for_mipsel(void) {
     ASSERT_EQ(2u, r.version.minor);
     ASSERT_EQ(1u, r.version.revision);
     ASSERT_STR_EQ("2026-10-07T20:27:40Z", r.published_at);
-    ASSERT_STR_EQ("firc_0.2.0-1_entware_mipsel-3.4_kn.ipk", r.asset.name);
+    ASSERT_STR_EQ("firc_0.2.0-1_amd64.deb", r.asset.name);
     ASSERT_EQ(829104u, r.asset.size);
     ASSERT_MEM_EQ(digest, r.asset.sha256, 32);
-    ASSERT_STR_EQ("https://github.com/hoaxisr/firc/releases/download/0.2.0/firc_0.2.0-1_entware_mipsel-3.4_kn.ipk",
+    ASSERT_STR_EQ("https://github.com/hoaxisr/firc/releases/download/0.2.0/firc_0.2.0-1_amd64.deb",
                   r.asset.url);
     ASSERT_EQ(0, strncmp(r.notes, "- Туннели VLESS", strlen("- Туннели VLESS")));
     firc_release_clear(&r);
@@ -207,7 +207,7 @@ TEST a_target_without_its_asset_shows_the_version_but_cannot_install(void) {
     size_t len = 0;
     char *json = read_file("tests/unit/fixtures/release-0.2.0.json", &len);
     ASSERT(json != NULL);
-    firc_release_want_t want = {"armv7-3.2_kn", FIRC_UPDATE_DOWNLOAD_PREFIX};
+    firc_release_want_t want = {"armel", FIRC_UPDATE_DOWNLOAD_PREFIX};
     firc_release_t r;
     firc_err_t err = firc_release_parse(json, len, &want, &r);
     free(json);
@@ -276,14 +276,14 @@ TEST a_download_url_off_the_release_is_refused(void) {
     const char *bad[] = {"https://evil.org/hoaxisr/firc/releases/download/0.3.0/" NAME030,
                          "http://github.com/hoaxisr/firc/releases/download/0.3.0/" NAME030,
                          "https://github.com/hoaxisr/firc/releases/download/0.2.0/" NAME030,
-                         "https://github.com/hoaxisr/firc/releases/download/0.3.0/firc_0.2.0-1_entware_mipsel-3.4_kn.ipk",
+                         "https://github.com/hoaxisr/firc/releases/download/0.3.0/firc_0.2.0-1_amd64.deb",
                          "https://github.com/hoaxisr/firc/releases/download/0.3.0/" NAME030 "?x=1"};
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         ASSERTm(bad[i], reason_is(release("0.3.0", "false", "false",
                                           asset(NAME030, "uploaded", "\"sha256:" HEX64 "\"", "829104", bad[i])),
                                   "bad-url"));
     }
-    firc_release_want_t local = {MIPSEL, "http://127.0.0.1:1/d/"};
+    firc_release_want_t local = {AMD64, "http://127.0.0.1:1/d/"};
     firc_release_t r;
     const char *json = release("0.3.0", "false", "false",
                                asset(NAME030, "uploaded", "\"sha256:" HEX64 "\"", "829104",
@@ -398,7 +398,7 @@ TEST the_api_url_policy(void) {
 
 /* Catches: a suffix match without the dot, or an http downgrade. */
 TEST the_download_url_policy(void) {
-    ASSERT(firc_update_download_url_ok("https://github.com/hoaxisr/firc/releases/download/0.2.0/x.ipk"));
+    ASSERT(firc_update_download_url_ok("https://github.com/hoaxisr/firc/releases/download/0.2.0/x.deb"));
     ASSERT(firc_update_download_url_ok(
         "https://release-assets.githubusercontent.com/github-production-release-asset/1/2?x=y"));
     ASSERT(firc_update_download_url_ok("https://objects.githubusercontent.com/x"));
@@ -411,7 +411,7 @@ TEST the_download_url_policy(void) {
                          "https://u@github.com/",
                          "https://github.com.evil.org/",
                          "https://evil.org/?https://github.com/",
-                         "http://github.com/hoaxisr/firc/releases/download/0.2.0/x.ipk",
+                         "http://github.com/hoaxisr/firc/releases/download/0.2.0/x.deb",
                          ""};
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         ASSERTm(bad[i], !firc_update_download_url_ok(bad[i]));
@@ -428,7 +428,7 @@ int main(int argc, char **argv) {
     RUN_TEST(an_installed_version_is_x_y_z_with_an_optional_git_suffix);
     RUN_TEST(a_tag_is_what_the_makefile_accepts);
     RUN_TEST(the_asset_name_carries_the_version_without_v_and_the_revision);
-    RUN_TEST(the_real_0_2_0_release_is_installable_for_mipsel);
+    RUN_TEST(the_real_0_2_0_release_is_installable_for_amd64);
     RUN_TEST(a_target_without_its_asset_shows_the_version_but_cannot_install);
     RUN_TEST(two_assets_with_this_name_are_not_installable);
     RUN_TEST(an_asset_not_yet_uploaded_is_not_installable);

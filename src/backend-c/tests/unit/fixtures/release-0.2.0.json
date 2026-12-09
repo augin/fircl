@@ -40,7 +40,7 @@
       "url": "https://api.github.com/repos/hoaxisr/firc/releases/assets/619746413",
       "id": 619746413,
       "node_id": "RA_kwDOU9Bj5s4k8JRt",
-      "name": "firc_0.2.0-1_entware_aarch64-3.10_kn.ipk",
+      "name": "firc_0.2.0-1_arm64.deb",
       "label": "",
       "uploader": {
         "login": "github-actions[bot]",
@@ -70,13 +70,13 @@
       "download_count": 1,
       "created_at": "2026-10-07T20:34:54Z",
       "updated_at": "2026-10-07T20:34:55Z",
-      "browser_download_url": "https://github.com/hoaxisr/firc/releases/download/0.2.0/firc_0.2.0-1_entware_aarch64-3.10_kn.ipk"
+      "browser_download_url": "https://github.com/hoaxisr/firc/releases/download/0.2.0/firc_0.2.0-1_arm64.deb"
     },
     {
       "url": "https://api.github.com/repos/hoaxisr/firc/releases/assets/619747223",
       "id": 619747223,
       "node_id": "RA_kwDOU9Bj5s4k8JeX",
-      "name": "firc_0.2.0-1_entware_mips-3.4_kn.ipk",
+      "name": "firc_0.2.0-1_armhf.deb",
       "label": "",
       "uploader": {
         "login": "github-actions[bot]",
@@ -106,13 +106,13 @@
       "download_count": 1,
       "created_at": "2026-10-07T20:35:17Z",
       "updated_at": "2026-10-07T20:35:17Z",
-      "browser_download_url": "https://github.com/hoaxisr/firc/releases/download/0.2.0/firc_0.2.0-1_entware_mips-3.4_kn.ipk"
+      "browser_download_url": "https://github.com/hoaxisr/firc/releases/download/0.2.0/firc_0.2.0-1_armhf.deb"
     },
     {
       "url": "https://api.github.com/repos/hoaxisr/firc/releases/assets/619746922",
       "id": 619746922,
       "node_id": "RA_kwDOU9Bj5s4k8JZq",
-      "name": "firc_0.2.0-1_entware_mipsel-3.4_kn.ipk",
+      "name": "firc_0.2.0-1_amd64.deb",
       "label": "",
       "uploader": {
         "login": "github-actions[bot]",
@@ -142,7 +142,7 @@
       "download_count": 2,
       "created_at": "2026-10-07T20:35:08Z",
       "updated_at": "2026-10-07T20:35:08Z",
-      "browser_download_url": "https://github.com/hoaxisr/firc/releases/download/0.2.0/firc_0.2.0-1_entware_mipsel-3.4_kn.ipk"
+      "browser_download_url": "https://github.com/hoaxisr/firc/releases/download/0.2.0/firc_0.2.0-1_amd64.deb"
     }
   ],
   "tarball_url": "https://api.github.com/repos/hoaxisr/firc/tarball/0.2.0",

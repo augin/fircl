@@ -127,7 +127,7 @@ static void link_twice(firc_app_config_t *c) {
     char **list = realloc(c->link, 2 * sizeof(char *));
     if (list == NULL) { return; }
     c->link = list;
-    c->link[1] = strdup("br0");
+    c->link[1] = strdup(c->link[0]);
     c->n_link = 2;
 }
 /* A chain prefix with a quote, which opens a word iptables-restore never sees closed. */

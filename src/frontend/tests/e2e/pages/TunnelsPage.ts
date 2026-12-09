@@ -130,7 +130,6 @@ export async function stubDaemon(page: Page, init: Partial<Daemon> = {}): Promis
                 id,
                 role: daemon.roles[id] ?? "tunnel",
                 ...(daemon.names[id] ? { name: daemon.names[id] } : {}),
-                ...(daemon.ndms[id] ? { ndmsName: daemon.ndms[id] } : {}),
               },
         ),
       },

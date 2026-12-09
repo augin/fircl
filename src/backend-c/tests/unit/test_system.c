@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ifaddrs.h>
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <linux/if.h>
 #include <sys/time.h>
@@ -23,14 +24,14 @@
 #include "firc/fakeip.h"
 #include "firc/poolhist.h"
 #include "firc/ifaddr.h"
-#include "firc/keenetic_policy.h"
-#include "firc/keenetic_rci.h"
+#include "firc/ifmeta.h"
 #include "firc/log.h"
 #include "firc/loop.h"
+#include "firc/neighdev.h"
 #include "firc/system.h"
 #include "firc/tunnels.h"
 
-static void *g_policies;
+static firc_neighdev_t *g_neighdev; /* the device table the hosts route answers from; NULL: no table */
 
 typedef struct harness harness_t;
 
@@ -42,36 +43,46 @@ static void (*g_before_loop)(harness_t *h);
 static harness_t *g_harness;
 static void harness_stop(harness_t *h);
 
-typedef struct stub_kn {
-    const char *iface;
-    const char *description;
-    const char *ndms;
-    bool inet;
-} stub_kn_t;
+/* The hosts route refreshes the device table through a private netlink handle before answering, and a real dump
+ * would replace the table the test seeded through firc_neighdev_load with whatever this machine happens to know.
+ * No netlink socket is opened in this test binary, so that best-effort refresh fails and the seeded table stands. */
+struct mnl_socket;
+struct mnl_socket *mnl_socket_open(int bus);
+struct mnl_socket *mnl_socket_open(int bus) {
+    (void)bus;
+    return NULL;
+}
 
-static const stub_kn_t *g_kn;
-static long g_kn_delay_ms;
-static atomic_int g_kn_calls;
+typedef struct stub_meta {
+    const char *name;
+    const char *alias;
+    bool wan;
+} stub_meta_t;
 
-firc_err_t __real_firc_kn_get_iface_aliases(firc_kn_aliases_t *out);
-firc_err_t __wrap_firc_kn_get_iface_aliases(firc_kn_aliases_t *out);
-firc_err_t __wrap_firc_kn_get_iface_aliases(firc_kn_aliases_t *out) {
-    if (g_kn == NULL) { return __real_firc_kn_get_iface_aliases(out); }
-    atomic_fetch_add(&g_kn_calls, 1);
-    if (g_kn_delay_ms > 0) {
-        struct timespec ts = {g_kn_delay_ms / 1000, (g_kn_delay_ms % 1000) * 1000000L};
+static const stub_meta_t *g_metas;
+static long g_metas_delay_ms;
+static atomic_int g_metas_calls;
+
+firc_err_t __real_firc_iface_metas_get(firc_iface_metas_t *out);
+firc_err_t __wrap_firc_iface_metas_get(firc_iface_metas_t *out);
+firc_err_t __wrap_firc_iface_metas_get(firc_iface_metas_t *out) {
+    if (g_metas == NULL) { return __real_firc_iface_metas_get(out); }
+    atomic_fetch_add(&g_metas_calls, 1);
+    if (g_metas_delay_ms > 0) {
+        struct timespec ts = {g_metas_delay_ms / 1000, (g_metas_delay_ms % 1000) * 1000000L};
         nanosleep(&ts, NULL);
     }
     size_t n = 0;
-    while (g_kn[n].iface != NULL) { n++; }
-    out->items = calloc(n + 1, sizeof(*out->items));
+    while (g_metas[n].name != NULL) { n++; }
+    memset(out, 0, sizeof(*out));
+    out->items = calloc(n != 0 ? n : 1, sizeof(*out->items));
     if (out->items == NULL) { return FIRC_ERR_NOMEM; }
     out->n = n;
     for (size_t i = 0; i < n; i++) {
-        snprintf(out->items[i].system_name, sizeof(out->items[i].system_name), "%s", g_kn[i].iface);
-        snprintf(out->items[i].description, sizeof(out->items[i].description), "%s", g_kn[i].description);
-        snprintf(out->items[i].ndms_name, sizeof(out->items[i].ndms_name), "%s", g_kn[i].ndms);
-        out->items[i].inet = g_kn[i].inet;
+        snprintf(out->items[i].name, sizeof(out->items[i].name), "%s", g_metas[i].name);
+        snprintf(out->items[i].alias, sizeof(out->items[i].alias), "%s",
+                 g_metas[i].alias != NULL ? g_metas[i].alias : "");
+        out->items[i].wan = g_metas[i].wan;
     }
     return FIRC_OK;
 }
@@ -85,10 +96,14 @@ firc_dnsstat_t *__wrap_firc_dnsstat_new(size_t max_keys) {
 typedef struct stub_if {
     const char *name;
     unsigned flags;
+    const char *addr; /* its IPv4 address as text, or NULL for none */
+    const char *mask; /* the netmask of addr as text, or NULL for none */
 } stub_if_t;
 
 static const stub_if_t *g_ifs;
 static struct ifaddrs g_ifa[32];
+static struct sockaddr_in g_ifa_addr[32];
+static struct sockaddr_in g_ifa_mask[32];
 
 int __real_getifaddrs(struct ifaddrs **ifap);
 int __wrap_getifaddrs(struct ifaddrs **ifap);
@@ -101,6 +116,15 @@ int __wrap_getifaddrs(struct ifaddrs **ifap) {
         g_ifa[i].ifa_name = (char *)g_ifs[i].name;
         g_ifa[i].ifa_flags = g_ifs[i].flags;
         g_ifa[i].ifa_next = i + 1 < n ? &g_ifa[i + 1] : NULL;
+        if (g_ifs[i].addr == NULL || g_ifs[i].mask == NULL) { continue; }
+        memset(&g_ifa_addr[i], 0, sizeof g_ifa_addr[i]);
+        g_ifa_addr[i].sin_family = AF_INET;
+        inet_pton(AF_INET, g_ifs[i].addr, &g_ifa_addr[i].sin_addr);
+        memset(&g_ifa_mask[i], 0, sizeof g_ifa_mask[i]);
+        g_ifa_mask[i].sin_family = AF_INET;
+        inet_pton(AF_INET, g_ifs[i].mask, &g_ifa_mask[i].sin_addr);
+        g_ifa[i].ifa_addr = (struct sockaddr *)(void *)&g_ifa_addr[i];
+        g_ifa[i].ifa_netmask = (struct sockaddr *)(void *)&g_ifa_mask[i];
     }
     *ifap = n > 0 ? g_ifa : NULL;
     return 0;
@@ -115,10 +139,12 @@ void __wrap_freeifaddrs(struct ifaddrs *ifa) {
 static void reset_stubs(void *ud) {
     (void)ud;
     g_ifs = NULL;
-    g_kn = NULL;
-    g_kn_delay_ms = 0;
-    atomic_store(&g_kn_calls, 0);
+    g_metas = NULL;
+    g_metas_delay_ms = 0;
+    atomic_store(&g_metas_calls, 0);
     if (g_harness != NULL) { harness_stop(g_harness); }
+    firc_neighdev_free(g_neighdev);
+    g_neighdev = NULL;
     tmpdirs_sweep();
     firc_dnsstat_free(g_dnsstat);
     g_dnsstat = NULL;
@@ -136,11 +162,11 @@ static firc_tunnels_t *one_tunnel(const char *device) {
     return &ts;
 }
 
-static firc_err_t list_with_aliases(firc_iface_info_t **out, size_t *n) {
-    firc_kn_aliases_t aliases = {0};
-    firc_err_t err = firc_kn_get_iface_aliases(&aliases);
-    if (err == FIRC_OK) { err = firc_app_list_interfaces(&aliases, one_tunnel("tunvless0"), out, n); }
-    firc_kn_aliases_free(&aliases);
+static firc_err_t list_with_metas(firc_iface_info_t **out, size_t *n) {
+    firc_iface_metas_t metas = {0};
+    firc_err_t err = firc_iface_metas_get(&metas);
+    if (err == FIRC_OK) { err = firc_app_list_interfaces(&metas, one_tunnel("tunvless0"), out, n); }
+    firc_iface_metas_free(&metas);
     return err;
 }
 
@@ -169,7 +195,7 @@ static harness_t *harness_start(bool with_config_path) {
     firc_app_deps_t deps = {.cfg = &h->cfg};
     h->app = firc_app_create(&deps);
     h->ctx.app = h->app;
-    h->ctx.policies = g_policies;
+    h->ctx.neighdev = g_neighdev;
     if (with_config_path) {
         char dir[] = "/tmp/firc_system_test_XXXXXX";
         if (tmpdirs_make(dir) != NULL) { snprintf(h->config_path, sizeof(h->config_path), "%s/firc.conf", dir); }
@@ -377,13 +403,19 @@ TEST a_tunnel_line_names_its_device_as_the_source(void) {
     PASS();
 }
 
-/* Catches: the resolvers route missing, or not answering an object with a list. */
-TEST the_resolvers_route_answers_a_list(void) {
+/* Catches: a route of the old router world still answering anything. */
+TEST removed_routes_answer_not_found(void) {
     harness_t *h = harness_start(false);
     ASSERT(h != NULL);
     cJSON *out = NULL;
-    ASSERT_EQ(200, do_request("GET", "/api/v1/system/resolvers", NULL, &out));
-    ASSERT(cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(out, "resolvers")));
+    ASSERT_EQm("policies", 404, do_request("GET", "/api/v1/system/policies", NULL, &out));
+    cJSON_Delete(out);
+    ASSERT_EQm("resolvers", 404, do_request("GET", "/api/v1/system/resolvers", NULL, &out));
+    cJSON_Delete(out);
+    ASSERT_EQm("netfilterd hook", 404,
+               do_request("POST", "/api/v1/system/hooks/netfilterd", "{\"type\":\"iptables\"}", &out));
+    cJSON_Delete(out);
+    ASSERT_EQm("iflayer hook", 404, do_request("POST", "/api/v1/system/hooks/iflayer", "{\"iface\":\"nwg0\"}", &out));
     cJSON_Delete(out);
     harness_stop(h);
     PASS();
@@ -457,7 +489,7 @@ TEST the_netfilter_route_says_the_first_write_is_pending(void) {
 TEST a_tunnel_device_is_named_by_its_description(void) {
     harness_t *h = harness_start(false);
     ASSERT(h != NULL);
-    static const stub_if_t ifs[] = {{"eth2", 0}, {NULL, 0}};
+    static const stub_if_t ifs[] = {{.name = "eth2"}, {.name = NULL}};
     g_ifs = ifs;
     firc_tunnel_t t[2];
     memset(t, 0, sizeof t);
@@ -486,7 +518,7 @@ TEST a_tunnel_device_is_named_by_its_description(void) {
     PASS();
 }
 
-/* Catches: a Keenetic alias winning over the tunnel description, or an empty description erasing the alias. */
+/* Catches: an interface alias winning over the tunnel description, or an empty description erasing the alias. */
 TEST a_tunnel_description_wins_over_an_alias(void) {
     firc_iface_info_t ifs[3];
     memset(ifs, 0, sizeof ifs);
@@ -562,41 +594,6 @@ TEST save_config_noop_without_path(void) {
     harness_t *h = harness_start(false);
     ASSERT(h != NULL);
     ASSERT_EQ(200, do_request("POST", "/api/v1/system/config/save", NULL, NULL));
-    harness_stop(h);
-    PASS();
-}
-
-TEST netfilterd_hook_ok_and_bad_json(void) {
-    harness_t *h = harness_start(false);
-    ASSERT(h != NULL);
-    ASSERT_EQ(200, do_request("POST", "/api/v1/system/hooks/netfilterd",
-                             "{\"type\":\"iptables\",\"table\":\"nat\"}", NULL));
-    ASSERT_EQ(400, do_request("POST", "/api/v1/system/hooks/netfilterd", "not json", NULL));
-    harness_stop(h);
-    PASS();
-}
-
-static char g_nudged[4][16];
-static size_t g_n_nudged;
-
-static void record_nudge(void *ud, const char *iface) {
-    (void)ud;
-    if (g_n_nudged < 4) { snprintf(g_nudged[g_n_nudged++], sizeof(g_nudged[0]), "%s", iface); }
-}
-
-/* Catches: an NDM layer event not handed to the interface watcher, or a name that is not one handed over. */
-TEST an_ndm_layer_event_reaches_the_interface_watcher(void) {
-    harness_t *h = harness_start(false);
-    ASSERT(h != NULL);
-    g_n_nudged = 0;
-    h->ctx.iface_event = record_nudge;
-    ASSERT_EQ(200, do_request("POST", "/api/v1/system/hooks/iflayer",
-                              "{\"iface\":\"nwg0\",\"layer\":\"link\",\"level\":\"disabled\"}", NULL));
-    ASSERT_EQ(400, do_request("POST", "/api/v1/system/hooks/iflayer", "{\"iface\":\"a b/c\"}", NULL));
-    ASSERT_EQ(400, do_request("POST", "/api/v1/system/hooks/iflayer", "{\"layer\":\"link\"}", NULL));
-    ASSERT_EQ(400, do_request("POST", "/api/v1/system/hooks/iflayer", "not json", NULL));
-    ASSERT_EQ_FMT((size_t)1, g_n_nudged, "%zu");
-    ASSERT_STR_EQ("nwg0", g_nudged[0]);
     harness_stop(h);
     PASS();
 }
@@ -810,13 +807,13 @@ TEST a_bypass_event_without_a_last_answer_has_no_last(void) {
     PASS();
 }
 
-/* Catches: loopback, ezcfg0 or a radio name listed, a radio past ra15 shown, or a name only shaped like a radio hidden. */
-TEST only_loopback_ezcfg_and_radio_names_are_hidden(void) {
-    static const char *const hidden[] = {"lo",   "ezcfg0", "ra0",    "ra7",    "ra15",
-                                         "ra16", "rai1",   "ra7.1",  "rai7.1", "rai0.12"};
+/* Catches: anything but loopback hidden from the interface list (the radio and ezcfg names were the old router's). */
+TEST only_loopback_is_hidden(void) {
+    static const char *const hidden[] = {"lo"};
     static const char *const shown[] = {"br0",    "ppp0",   "nwg1",   "eth2.1", "tunvless0", "opkgtun10",
                                         "radio0", "ra",     "rai",    "rax",    "raid0",     "ra1x",
                                         "ra1.",   "ra.1",   "ra1.2.3", "rai1.x", "lo0",       "ezcfg1",
+                                        "ezcfg0", "ra0",    "ra16",   "rai1",   "ra7.1",     "rai0.12",
                                         "xra0",   "eth0",   "rai1a",  "ra-1"};
     for (size_t i = 0; i < sizeof hidden / sizeof hidden[0]; i++) {
         ASSERT_FALSEm(hidden[i], firc_iface_listed_for_test(hidden[i]));
@@ -833,6 +830,12 @@ static int64_t mono_secs(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec;
+}
+
+static int64_t mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
 static void give_pool(harness_t *h) {
@@ -902,52 +905,126 @@ TEST the_pool_route_answers_counts_and_history(void) {
     PASS();
 }
 
-/* Catches: the hosts route missing, its body wrong, or not answered from the daemon's resolver. */
-TEST the_hosts_route_answers_the_refreshers_table(void) {
-    g_policies = NULL;
+/* The table the hosts route answers from: one entry per (device, address). The route refreshes the table
+ * best-effort before answering (which fails in this test binary, see the mnl stub), so what is seeded is served. */
+typedef struct seed_dev {
+    const char *mac;     /* "aa:bb:cc:dd:ee:01", or NULL for the all-zero MAC that names no device */
+    const char *addr[3]; /* its addresses as text; an IPv6 one stands out by its colons */
+} seed_dev_t;
+
+static bool seed_devices(const seed_dev_t *devs, size_t n) {
+    firc_ip_t addrs[16];
+    firc_mac_t macs[16];
+    size_t k = 0;
+    for (size_t i = 0; i < n && k < sizeof addrs / sizeof addrs[0]; i++) {
+        for (size_t j = 0; j < 3 && devs[i].addr[j] != NULL; j++) {
+            memset(&addrs[k], 0, sizeof(addrs[k]));
+            if (strchr(devs[i].addr[j], ':') != NULL) {
+                addrs[k].len = 16;
+                if (inet_pton(AF_INET6, devs[i].addr[j], addrs[k].b) != 1) { return false; }
+            } else {
+                addrs[k].len = 4;
+                if (inet_pton(AF_INET, devs[i].addr[j], addrs[k].b) != 1) { return false; }
+            }
+            memset(&macs[k], 0, sizeof(macs[k]));
+            if (devs[i].mac != NULL && !firc_mac_parse(devs[i].mac, &macs[k])) { return false; }
+            k++;
+        }
+    }
+    g_neighdev = firc_neighdev_new();
+    return g_neighdev != NULL && firc_neighdev_load(g_neighdev, addrs, macs, k) == FIRC_OK;
+}
+
+static const cJSON *host_item(const cJSON *hosts, const char *mac) {
+    const cJSON *h;
+    cJSON_ArrayForEach(h, hosts) {
+        const cJSON *v = cJSON_GetObjectItemCaseSensitive(h, "mac");
+        if (cJSON_IsString(v) && strcmp(v->valuestring, mac) == 0) { return h; }
+    }
+    return NULL;
+}
+
+/* Catches: the hosts route missing, its body wrong, or the list named anything but the devices of the table. */
+TEST the_hosts_route_answers_no_hosts_without_a_device_table(void) {
     harness_t *h = harness_start(false);
     ASSERT(h != NULL);
     cJSON *out = NULL;
     ASSERT_EQ(200, do_request("GET", "/api/v1/system/hosts", NULL, &out));
     const cJSON *hosts = cJSON_GetObjectItemCaseSensitive(out, "hosts");
-    ASSERTm("no resolver (off Keenetic): a list", cJSON_IsArray(hosts));
+    ASSERTm("a list of hosts", cJSON_IsArray(hosts));
     ASSERT_EQ_FMT(0, cJSON_GetArraySize(hosts), "%d");
-    ASSERT(cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(out, "peers")));
+    ASSERTm("no peers list any more", cJSON_GetObjectItemCaseSensitive(out, "peers") == NULL);
     cJSON_Delete(out);
     harness_stop(h);
+    PASS();
+}
 
-    firc_kn_policies_t *p = firc_kn_policies_start(NULL, 0);
-    ASSERT(p != NULL);
-    g_policies = p;
-    h = harness_start(false);
+/* Catches: a device answered as anything but its MAC, the wrong IPv4 named its address, its IPv6 addresses lost or
+ * grouped wrong, a host without a MAC listed, a host left unmarked, or a field the table does not carry sent. */
+TEST every_host_answers_one_device_of_the_device_table(void) {
+    static const seed_dev_t devs[] = {
+        {.mac = "aa:bb:cc:dd:ee:01", .addr = {"192.168.1.9", "192.168.1.5", "fd00::5"}},
+        {.mac = "aa:bb:cc:dd:ee:02", .addr = {"fd00::7"}},
+        {.mac = "aa:bb:cc:dd:ee:03", .addr = {"192.168.2.14"}},
+        {.mac = "aa:bb:cc:dd:ee:04", .addr = {"172.16.0.5"}},
+        {.mac = NULL, .addr = {"10.0.0.9"}},
+    };
+    static const stub_if_t ifs[] = {{.name = "br0", .addr = "192.168.1.1", .mask = "255.255.255.0"},
+                                    {.name = "br1", .addr = "192.168.2.1", .mask = "255.255.255.0"},
+                                    {.name = NULL}};
+    ASSERT(seed_devices(devs, sizeof devs / sizeof devs[0]));
+    g_ifs = ifs;
+    harness_t *h = harness_start(false);
     ASSERT(h != NULL);
+    cJSON *out = NULL;
+    int64_t t0 = mono_ms();
     ASSERT_EQ(200, do_request("GET", "/api/v1/system/hosts", NULL, &out));
-    ASSERT_EQ_FMTm("before the first read: empty", 0,
-                   cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(out, "hosts")), "%d");
-    cJSON_Delete(out);
+    int64_t took = mono_ms() - t0;
+    const cJSON *hosts = cJSON_GetObjectItemCaseSensitive(out, "hosts");
+    ASSERT_EQ_FMTm("a host without a MAC names no device", 4, cJSON_GetArraySize(hosts), "%d");
+    ASSERT_LTm("the answer is not held back for a refresh round", took, 500);
 
-    firc_kn_policy_map_t *m = NULL;
-    ASSERT_EQ(FIRC_OK, firc_kn_policy_map_parse("{\"host\":[{\"mac\":\"AA:BB:CC:DD:EE:01\",\"name\":\"TV\","
-                                                "\"hostname\":\"tv\",\"ip\":\"192.168.1.5\",\"ip6\":[\"fd00::5\"],"
-                                                "\"policy\":\"Policy0\",\"active\":true,\"registered\":true}]}",
-                                                NULL, &m));
-    firc_kn_policies_swap(p, m);
-    ASSERT_EQ(200, do_request("GET", "/api/v1/system/hosts", NULL, &out));
-    hosts = cJSON_GetObjectItemCaseSensitive(out, "hosts");
-    ASSERT_EQ_FMT(1, cJSON_GetArraySize(hosts), "%d");
-    const cJSON *tv = cJSON_GetArrayItem(hosts, 0);
-    ASSERT_STR_EQ("aa:bb:cc:dd:ee:01", cJSON_GetObjectItemCaseSensitive(tv, "mac")->valuestring);
-    ASSERT_STR_EQ("TV", cJSON_GetObjectItemCaseSensitive(tv, "name")->valuestring);
-    ASSERT_STR_EQ("192.168.1.5", cJSON_GetObjectItemCaseSensitive(tv, "ip")->valuestring);
-    ASSERT_STR_EQ("fd00::5", cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(tv, "ip6"), 0)->valuestring);
-    ASSERT(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(tv, "active")));
-    ASSERT(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(tv, "registered")));
-    ASSERT_STR_EQ("Policy0", cJSON_GetObjectItemCaseSensitive(tv, "policy")->valuestring);
-    ASSERT(cJSON_IsBool(cJSON_GetObjectItemCaseSensitive(tv, "intercepted")));
+    const cJSON *a = host_item(hosts, "aa:bb:cc:dd:ee:01");
+    ASSERT(a != NULL);
+    ASSERT_STR_EQm("the first IPv4 is the device's address", "192.168.1.5",
+                   cJSON_GetObjectItemCaseSensitive(a, "ip")->valuestring);
+    const cJSON *a6 = cJSON_GetObjectItemCaseSensitive(a, "ip6");
+    ASSERT_EQ_FMT(1, cJSON_GetArraySize(a6), "%d");
+    ASSERT_STR_EQ("fd00::5", cJSON_GetArrayItem(a6, 0)->valuestring);
+    ASSERT_STR_EQ("br0", cJSON_GetObjectItemCaseSensitive(a, "segment")->valuestring);
+
+    const cJSON *b = host_item(hosts, "aa:bb:cc:dd:ee:02");
+    ASSERT(b != NULL);
+    ASSERT_STR_EQm("a device without an IPv4 answers an empty one", "",
+                   cJSON_GetObjectItemCaseSensitive(b, "ip")->valuestring);
+    ASSERT_STR_EQ("fd00::7", cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(b, "ip6"), 0)->valuestring);
+    ASSERTm("no segment without an IPv4", cJSON_GetObjectItemCaseSensitive(b, "segment") == NULL);
+    ASSERTm("a host outside every LAN net is intercepted",
+            cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(b, "intercepted")));
+
+    const cJSON *c = host_item(hosts, "aa:bb:cc:dd:ee:03");
+    ASSERT(c != NULL);
+    ASSERT_STR_EQ("192.168.2.14", cJSON_GetObjectItemCaseSensitive(c, "ip")->valuestring);
+    ASSERTm("no IPv6 list without an IPv6 address", cJSON_GetObjectItemCaseSensitive(c, "ip6") == NULL);
+    ASSERT_STR_EQ("br1", cJSON_GetObjectItemCaseSensitive(c, "segment")->valuestring);
+
+    const cJSON *d = host_item(hosts, "aa:bb:cc:dd:ee:04");
+    ASSERT(d != NULL);
+    ASSERT_STR_EQ("172.16.0.5", cJSON_GetObjectItemCaseSensitive(d, "ip")->valuestring);
+    ASSERTm("no segment off every net", cJSON_GetObjectItemCaseSensitive(d, "segment") == NULL);
+    ASSERT(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(d, "intercepted")));
+
+    static const char *const gone[] = {"name", "active", "registered", "policy", "policyFromSegment", "hostname",
+                                       "ndmsName"};
+    const cJSON *it;
+    cJSON_ArrayForEach(it, hosts) {
+        ASSERTm("intercepted on every host", cJSON_IsBool(cJSON_GetObjectItemCaseSensitive(it, "intercepted")));
+        for (size_t i = 0; i < sizeof gone / sizeof gone[0]; i++) {
+            ASSERTm(gone[i], cJSON_GetObjectItemCaseSensitive(it, gone[i]) == NULL);
+        }
+    }
     cJSON_Delete(out);
     harness_stop(h);
-    firc_kn_policies_stop(p);
-    g_policies = NULL;
     PASS();
 }
 
@@ -1024,6 +1101,8 @@ TEST hosts_mark_flags_devices_outside_link(void) {
 TEST hosts_mark_running_reads_the_running_settings(void) {
     firc_app_config_t running;
     ASSERT_EQ(FIRC_OK, firc_app_config_init_defaults(&running));
+    /* the interception list is what the running settings name; the default is the uplink's, not a LAN net */
+    ASSERT_EQ(FIRC_OK, firc_strset(&running.link[0], "br0"));
     const char *json = "[{\"ip\":\"192.168.1.5\"},{\"ip\":\"192.168.2.14\"}]";
     firc_ifnet4_t nets[] = {{"wg0", 0xC0A80100u, 0xFFFFFF00u}, {"br0", 0xC0A80100u, 0xFFFFFF00u},
                             {"br1", 0xC0A80200u, 0xFFFFFF00u}};
@@ -1097,52 +1176,77 @@ TEST iface_role_by_configuration(void) {
     PASS();
 }
 
-/* Catches: a hidden name listed, a shown one dropped, a name listed twice, the order changed, a role, description or NDMS name lost, or a kernel pseudo-device NDMS does not know listed. */
-TEST the_list_holds_what_ndms_knows_and_every_tunnel(void) {
-    static const stub_if_t ifs[] = {{"lo", 0},       {"br0", 0},       {"ra0", 0},      {"ppp0", IFF_POINTOPOINT},
-                                    {"br0", 0},      {"ezcfg0", 0},    {"rai1.2", 0},   {"nwg1", IFF_POINTOPOINT},
-                                    {"ppp0", IFF_POINTOPOINT},         {"eth2.1", 0},   {"tunl0", 0},
-                                    {"sit0", 0},     {"ip6tnl0", 0},   {"dummy0", 0},   {"apcli0", 0},
-                                    {"tunvless0", 0}, {NULL, 0}};
-    static const stub_kn_t kn[] = {{"ppp0", "Broadband", "PPPoE0", true},
-                                   {"br0", "", "", false},
-                                   {"eth2.1", "", "GigabitEthernet0/Vlan1", false},
-                                   {"apcli0", "", "WifiMaster0/WifiStation0", false},
-                                   {NULL, NULL, NULL, false}};
+/* Catches: a hidden name listed, a shown one dropped, a name listed twice, the order changed, or a role or alias lost. */
+TEST the_list_holds_every_interface_but_loopback(void) {
+    static const stub_if_t ifs[] = {{.name = "lo"},
+                                    {.name = "br0"},
+                                    {.name = "ra0"},
+                                    {.name = "ppp0", .flags = IFF_POINTOPOINT},
+                                    {.name = "br0"},
+                                    {.name = "ezcfg0"},
+                                    {.name = "rai1.2"},
+                                    {.name = "nwg1", .flags = IFF_POINTOPOINT},
+                                    {.name = "ppp0", .flags = IFF_POINTOPOINT},
+                                    {.name = "eth2.1"},
+                                    {.name = "tunl0"},
+                                    {.name = "sit0"},
+                                    {.name = "ip6tnl0"},
+                                    {.name = "dummy0"},
+                                    {.name = "apcli0"},
+                                    {.name = "tunvless0"},
+                                    {.name = NULL}};
+    static const stub_meta_t metas[] = {{.name = "ppp0", .alias = "Broadband", .wan = true},
+                                        {.name = "br0"},
+                                        {.name = "eth2.1"},
+                                        {.name = "apcli0"},
+                                        {.name = NULL}};
     g_ifs = ifs;
-    g_kn = kn;
+    g_metas = metas;
     firc_iface_info_t *ifs_out = NULL;
     size_t n = 0;
-    ASSERT_EQ(FIRC_OK, list_with_aliases(&ifs_out, &n));
-    static const char *const ids[] = {"br0", "ppp0", "nwg1", "eth2.1", "apcli0", "tunvless0"};
-    static const firc_iface_role_t roles[] = {FIRC_IFACE_LAN, FIRC_IFACE_WAN, FIRC_IFACE_TUNNEL,
-                                              FIRC_IFACE_OTHER, FIRC_IFACE_OTHER, FIRC_IFACE_TUNNEL};
+    ASSERT_EQ(FIRC_OK, list_with_metas(&ifs_out, &n));
+    static const char *const ids[] = {"br0",       "ra0",   "ppp0",      "ezcfg0",   "rai1.2",    "nwg1",
+                                      "eth2.1",    "tunl0", "sit0",      "ip6tnl0",  "dummy0",    "apcli0",
+                                      "tunvless0"};
+    static const firc_iface_role_t roles[] = {FIRC_IFACE_LAN,     FIRC_IFACE_OTHER,   FIRC_IFACE_WAN,
+                                              FIRC_IFACE_OTHER,   FIRC_IFACE_OTHER,   FIRC_IFACE_TUNNEL,
+                                              FIRC_IFACE_OTHER,   FIRC_IFACE_OTHER,   FIRC_IFACE_OTHER,
+                                              FIRC_IFACE_OTHER,   FIRC_IFACE_OTHER,   FIRC_IFACE_OTHER,
+                                              FIRC_IFACE_TUNNEL};
     ASSERT_EQ_FMT(sizeof(ids) / sizeof(ids[0]), n, "%zu");
     for (size_t i = 0; i < n; i++) {
         ASSERT_STR_EQ(ids[i], ifs_out[i].id);
         ASSERT_EQm(ids[i], roles[i], ifs_out[i].role);
     }
-    ASSERT_STR_EQ("Broadband", ifs_out[1].name);
-    ASSERT_STR_EQ("PPPoE0", ifs_out[1].ndms_name);
-    ASSERT_STR_EQ("", ifs_out[0].name);
-    ASSERT_STR_EQ("", ifs_out[0].ndms_name);
+    ASSERT_STR_EQm("an alias names the interface", "Broadband", ifs_out[2].name);
+    ASSERT_STR_EQm("no alias leaves it unnamed", "", ifs_out[0].name);
     free(ifs_out);
     PASS();
 }
 
-/* Catches: an unreachable RCI hiding every interface but the tunnels, or the shape rules not applied then. */
-TEST without_ndms_data_the_list_falls_back_to_the_shape_rules(void) {
-    static const stub_if_t ifs[] = {{"lo", 0}, {"br0", 0}, {"ra0", 0}, {"tunl0", 0}, {"eth2.1", 0},
-                                    {"nwg1", IFF_POINTOPOINT}, {NULL, 0}};
-    static const stub_kn_t none[] = {{NULL, NULL, NULL, false}};
+/* Catches: the shape rules not applied when the system says nothing about an interface, or an alias invented then. */
+TEST without_metadata_the_roles_come_from_the_shape_rules(void) {
+    static const stub_if_t ifs[] = {{.name = "lo"},
+                                    {.name = "br0"},
+                                    {.name = "ra0"},
+                                    {.name = "tunl0"},
+                                    {.name = "eth2.1"},
+                                    {.name = "nwg1", .flags = IFF_POINTOPOINT},
+                                    {.name = NULL}};
+    static const stub_meta_t none[] = {{.name = NULL}};
     g_ifs = ifs;
-    g_kn = none;
+    g_metas = none;
     firc_iface_info_t *ifs_out = NULL;
     size_t n = 0;
-    ASSERT_EQ(FIRC_OK, list_with_aliases(&ifs_out, &n));
-    static const char *const ids[] = {"br0", "tunl0", "eth2.1", "nwg1"};
+    ASSERT_EQ(FIRC_OK, list_with_metas(&ifs_out, &n));
+    static const char *const ids[] = {"br0", "ra0", "tunl0", "eth2.1", "nwg1"};
     ASSERT_EQ_FMT(sizeof(ids) / sizeof(ids[0]), n, "%zu");
-    for (size_t i = 0; i < n; i++) { ASSERT_STR_EQ(ids[i], ifs_out[i].id); }
+    for (size_t i = 0; i < n; i++) {
+        ASSERT_STR_EQ(ids[i], ifs_out[i].id);
+        ASSERT_STR_EQm(ids[i], "", ifs_out[i].name);
+    }
+    ASSERT_EQ(FIRC_IFACE_LAN, ifs_out[0].role);
+    ASSERT_EQ(FIRC_IFACE_TUNNEL, ifs_out[4].role);
     free(ifs_out);
     PASS();
 }
@@ -1156,15 +1260,17 @@ static const cJSON *iface_item(const cJSON *out, const char *id) {
     return NULL;
 }
 
-/* Catches: a role missing from an answer, the description and NDMS name merged into one field, an empty one sent, or the uplink flag still sent. */
-TEST the_interfaces_route_answers_role_description_and_ndms_name(void) {
+/* Catches: a role missing from an answer, an alias not sent as the name, an empty one sent, or the NDMS name or uplink
+ * flag still sent. */
+TEST the_interfaces_route_answers_role_and_alias(void) {
     harness_t *h = harness_start(false);
     ASSERT(h != NULL);
-    static const stub_if_t ifs[] = {{"lo", 0}, {"eth3", 0}, {"br0", 0}, {"ra0", 0}, {NULL, 0}};
+    static const stub_if_t ifs[] = {{.name = "lo"}, {.name = "eth3"}, {.name = "br0"}, {.name = NULL}};
     g_ifs = ifs;
-    static const stub_kn_t kn[] = {{"eth3", "", "GigabitEthernet1", true}, {"br0", "", "", false},
-                                   {NULL, NULL, NULL, false}};
-    g_kn = kn;
+    static const stub_meta_t metas[] = {{.name = "eth3", .alias = "Office", .wan = true},
+                                        {.name = "br0"},
+                                        {.name = NULL}};
+    g_metas = metas;
 
     cJSON *out = NULL;
     ASSERT_EQ(200, do_request("GET", "/api/v1/system/interfaces", NULL, &out));
@@ -1172,11 +1278,12 @@ TEST the_interfaces_route_answers_role_description_and_ndms_name(void) {
     const cJSON *eth3 = iface_item(out, "eth3");
     ASSERT(eth3 != NULL);
     ASSERT_STR_EQ("wan", cJSON_GetObjectItemCaseSensitive(eth3, "role")->valuestring);
-    ASSERT_STR_EQ("GigabitEthernet1", cJSON_GetObjectItemCaseSensitive(eth3, "ndmsName")->valuestring);
-    ASSERT_EQ(NULL, cJSON_GetObjectItemCaseSensitive(eth3, "name"));
+    ASSERT_STR_EQm("the alias is the name", "Office", cJSON_GetObjectItemCaseSensitive(eth3, "name")->valuestring);
+    ASSERT_EQm("no NDMS name any more", NULL, cJSON_GetObjectItemCaseSensitive(eth3, "ndmsName"));
     ASSERT_EQ(NULL, cJSON_GetObjectItemCaseSensitive(eth3, "uplinkOnly"));
     const cJSON *br0 = iface_item(out, "br0");
     ASSERT_STR_EQ("lan", cJSON_GetObjectItemCaseSensitive(br0, "role")->valuestring);
+    ASSERT_EQm("no alias, no name", NULL, cJSON_GetObjectItemCaseSensitive(br0, "name"));
     ASSERT_EQ(NULL, cJSON_GetObjectItemCaseSensitive(br0, "ndmsName"));
     ASSERT_EQ(NULL, cJSON_GetObjectItemCaseSensitive(iface_item(out, "blackhole"), "role"));
     ASSERT_EQ(NULL, cJSON_GetObjectItemCaseSensitive(iface_item(out, "block"), "role"));
@@ -1186,6 +1293,7 @@ TEST the_interfaces_route_answers_role_description_and_ndms_name(void) {
     cJSON_Delete(out);
 
     g_ifs = NULL;
+    g_metas = NULL;
     harness_stop(h);
     PASS();
 }
@@ -1202,32 +1310,26 @@ static void *iface_call_thread(void *ud) {
     return NULL;
 }
 
-static int64_t mono_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
-static void wait_kn_calls(int n) {
-    for (int i = 0; i < 200 && atomic_load(&g_kn_calls) < n; i++) {
+static void wait_metas_calls(int n) {
+    for (int i = 0; i < 200 && atomic_load(&g_metas_calls) < n; i++) {
         struct timespec ts = {0, 5000000};
         nanosleep(&ts, NULL);
     }
 }
 
-static const stub_kn_t g_kn_broadband[] = {{"ppp0", "Broadband", "PPPoE0", true}, {NULL, NULL, NULL, false}};
-static const stub_if_t g_ifs_ppp0[] = {{"ppp0", 0}, {NULL, 0}};
+static const stub_meta_t g_metas_broadband[] = {{.name = "ppp0", .alias = "Broadband", .wan = true}, {.name = NULL}};
+static const stub_if_t g_ifs_ppp0[] = {{.name = "ppp0"}, {.name = NULL}};
 
-/* Catches: the interface list reading RCI on the loop thread, so a slow ndm stalls every other request. */
-TEST a_slow_rci_does_not_hold_up_the_loop(void) {
+/* Catches: the interface list reading the system on the loop thread, so a slow read stalls every other request. */
+TEST a_slow_iface_read_does_not_hold_up_the_loop(void) {
     harness_t *h = harness_start(false);
     ASSERT(h != NULL);
     g_ifs = g_ifs_ppp0;
-    g_kn = g_kn_broadband;
-    g_kn_delay_ms = 800;
+    g_metas = g_metas_broadband;
+    g_metas_delay_ms = 800;
     iface_call_t c = {0};
     pthread_create(&c.th, NULL, iface_call_thread, &c);
-    wait_kn_calls(1);
+    wait_metas_calls(1);
 
     int64_t t0 = mono_ms();
     cJSON *ev = NULL;
@@ -1247,17 +1349,17 @@ TEST a_slow_rci_does_not_hold_up_the_loop(void) {
     PASS();
 }
 
-/* Catches: a second caller left unanswered, or each caller reading RCI again while one read is under way. */
-TEST callers_at_once_share_one_rci_read(void) {
+/* Catches: a second caller left unanswered, or each caller reading the system again while one read is under way. */
+TEST callers_at_once_share_one_iface_read(void) {
     harness_t *h = harness_start(false);
     ASSERT(h != NULL);
     g_ifs = g_ifs_ppp0;
-    g_kn = g_kn_broadband;
-    g_kn_delay_ms = 1000;
+    g_metas = g_metas_broadband;
+    g_metas_delay_ms = 1000;
     iface_call_t a = {0};
     iface_call_t b = {0};
     pthread_create(&a.th, NULL, iface_call_thread, &a);
-    wait_kn_calls(1);
+    wait_metas_calls(1);
     pthread_create(&b.th, NULL, iface_call_thread, &b);
     pthread_join(a.th, NULL);
     pthread_join(b.th, NULL);
@@ -1266,23 +1368,23 @@ TEST callers_at_once_share_one_rci_read(void) {
     ASSERT_EQ(200, b.status);
     ASSERT(iface_item(a.out, "ppp0") != NULL);
     ASSERT(iface_item(b.out, "ppp0") != NULL);
-    ASSERT_EQ(1, atomic_load(&g_kn_calls));
+    ASSERT_EQ(1, atomic_load(&g_metas_calls));
     cJSON_Delete(a.out);
     cJSON_Delete(b.out);
     harness_stop(h);
     PASS();
 }
 
-/* Catches: a stop during an RCI read freeing what the reader still writes, or leaking its caller. */
-TEST a_stop_during_an_rci_read_waits_for_it(void) {
+/* Catches: a stop during a read freeing what the reader still writes, or leaking its caller. */
+TEST a_stop_during_an_iface_read_waits_for_it(void) {
     harness_t *h = harness_start(false);
     ASSERT(h != NULL);
     g_ifs = g_ifs_ppp0;
-    g_kn = g_kn_broadband;
-    g_kn_delay_ms = 300;
+    g_metas = g_metas_broadband;
+    g_metas_delay_ms = 300;
     iface_call_t c = {0};
     pthread_create(&c.th, NULL, iface_call_thread, &c);
-    wait_kn_calls(1);
+    wait_metas_calls(1);
     harness_stop(h);
     pthread_join(c.th, NULL);
     ASSERT(c.status != 200);
@@ -2052,261 +2154,6 @@ TEST a_start_without_memory_is_turned_on_by_a_later_put(void) {
     PASS();
 }
 
-typedef struct {
-    atomic_int policy;
-    atomic_int asked;
-    atomic_long delay_ms;
-} hosts_rci_t;
-
-static hosts_rci_t g_rci;
-
-static firc_err_t hosts_get(void *ud, const char *path, char **body) {
-    hosts_rci_t *r = ud;
-    char doc[512];
-    if (strcmp(path, "/rci/show/ip/hotspot") == 0) {
-        atomic_fetch_add(&r->asked, 1);
-        long ms = atomic_load(&r->delay_ms);
-        if (ms > 0) {
-            struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
-            nanosleep(&ts, NULL);
-        }
-        snprintf(doc, sizeof doc,
-                 "{\"host\":[{\"mac\":\"AA:BB:CC:DD:EE:01\",\"name\":\"TV\",\"ip\":\"192.168.1.5\","
-                 "\"policy\":\"%s\",\"active\":true,\"registered\":true}]}",
-                 atomic_load(&r->policy) == 0 ? "Policy0" : "");
-    } else if (strcmp(path, "/rci/show/rc/ip/policy") == 0) {
-        snprintf(doc, sizeof doc, "{\"Policy0\":{\"description\":\"Kids\"}}");
-    } else if (strcmp(path, "/rci/show/ip/policy") == 0) {
-        snprintf(doc, sizeof doc, "{}");
-    } else if (strcmp(path, "/rci/show/rc/ip/hotspot") == 0) {
-        snprintf(doc, sizeof doc, "{\"policy\":[]}");
-    } else {
-        return FIRC_ERR_NOENT;
-    }
-    *body = strdup(doc);
-    return *body != NULL ? FIRC_OK : FIRC_ERR_NOMEM;
-}
-
-static void rci_reset(long delay_ms) {
-    atomic_store(&g_rci.policy, 0);
-    atomic_store(&g_rci.asked, 0);
-    atomic_store(&g_rci.delay_ms, delay_ms);
-}
-
-static bool rounds_reach(firc_kn_policies_t *p, uint64_t n) {
-    for (int i = 0; i < 400 && firc_kn_policies_rounds(p) < n; i++) {
-        struct timespec ts = {0, 5000000};
-        nanosleep(&ts, NULL);
-    }
-    return firc_kn_policies_rounds(p) >= n;
-}
-
-static const char *tv_policy(const cJSON *out) {
-    const cJSON *tv = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(out, "hosts"), 0);
-    const cJSON *pol = cJSON_GetObjectItemCaseSensitive(tv, "policy");
-    return cJSON_IsString(pol) ? pol->valuestring : "(none)";
-}
-
-typedef struct {
-    pthread_t th;
-    int status;
-    cJSON *out;
-    int64_t took;
-} timed_call_t;
-
-static void *policies_call_thread(void *ud) {
-    timed_call_t *c = ud;
-    int64_t t0 = mono_ms();
-    c->status = do_request("GET", "/api/v1/system/policies", NULL, &c->out);
-    c->took = mono_ms() - t0;
-    return NULL;
-}
-
-static bool asked_reach(int n) {
-    for (int i = 0; i < 400 && atomic_load(&g_rci.asked) < n; i++) {
-        struct timespec ts = {0, 5000000};
-        nanosleep(&ts, NULL);
-    }
-    return atomic_load(&g_rci.asked) >= n;
-}
-
-/* catches: a stale list answered as it is, a fresh one asking for a round, two requests costing two rounds, or a slow tick */
-TEST a_stale_host_list_is_read_again_before_the_answer(void) {
-    rci_reset(0);
-    firc_kn_policies_t *p = firc_kn_policies_start_for_test(hosts_get, &g_rci, 3600);
-    ASSERT(p != NULL);
-    g_policies = p;
-    harness_t *h = harness_start(false);
-    ASSERT(h != NULL);
-    bool first = rounds_reach(p, 1);
-    cJSON *a = NULL, *b = NULL, *c = NULL;
-    int64_t t0 = mono_ms();
-    int sa = do_request("GET", "/api/v1/system/hosts", NULL, &a);
-    int64_t took_a = mono_ms() - t0;
-    atomic_store(&g_rci.policy, 1);
-    int sb = do_request("GET", "/api/v1/system/hosts", NULL, &b);
-    uint64_t rounds_fresh = firc_kn_policies_rounds(p);
-    atomic_store(&g_rci.delay_ms, 150);
-    struct timespec ts = {5, 200000000L};
-    nanosleep(&ts, NULL);
-    timed_call_t pol = {0};
-    pthread_create(&pol.th, NULL, policies_call_thread, &pol);
-    bool woken = asked_reach(2);
-    t0 = mono_ms();
-    int sc = do_request("GET", "/api/v1/system/hosts", NULL, &c);
-    int64_t took_c = mono_ms() - t0;
-    pthread_join(pol.th, NULL);
-    struct timespec settle = {0, 300000000L};
-    nanosleep(&settle, NULL);
-    uint64_t rounds_stale = firc_kn_policies_rounds(p);
-    int asked = atomic_load(&g_rci.asked);
-    harness_stop(h);
-    firc_kn_policies_stop(p);
-    g_policies = NULL;
-    char pa[16], pb[16], pc[16];
-    snprintf(pa, sizeof pa, "%s", tv_policy(a));
-    snprintf(pb, sizeof pb, "%s", tv_policy(b));
-    snprintf(pc, sizeof pc, "%s", tv_policy(c));
-    cJSON_Delete(a);
-    cJSON_Delete(b);
-    cJSON_Delete(c);
-    ASSERT(first);
-    ASSERT_EQ(200, sa);
-    ASSERT_EQ(200, sb);
-    ASSERT_EQ(200, sc);
-    ASSERT_STR_EQ("Policy0", pa);
-    ASSERT_LTm("a fresh map answers at once", took_a, 500);
-    ASSERT_STR_EQm("a fresh map is not read again", "Policy0", pb);
-    ASSERT_EQ_FMTm("no round for a fresh map", (uint64_t)1, rounds_fresh, "%" PRIu64);
-    cJSON_Delete(pol.out);
-    ASSERT(woken);
-    ASSERT_EQ(200, pol.status);
-    ASSERT_STR_EQm("a stale map is read again first", "", pc);
-    ASSERT_EQ_FMTm("both answered by one round", (uint64_t)2, rounds_stale, "%" PRIu64);
-    ASSERT_EQ(2, asked);
-    ASSERT_LTm("answered at the tick after the round", pol.took, 400);
-    ASSERT_LT(took_c, 400);
-    PASS();
-}
-
-/* catches: the policies route answered before the first round, or waiting for a second one */
-TEST the_policies_wait_for_a_first_round_under_way(void) {
-    rci_reset(300);
-    firc_kn_policies_t *p = firc_kn_policies_start_for_test(hosts_get, &g_rci, 3600);
-    ASSERT(p != NULL);
-    g_policies = p;
-    harness_t *h = harness_start(false);
-    ASSERT(h != NULL);
-    cJSON *out = NULL;
-    int64_t t0 = mono_ms();
-    int st = do_request("GET", "/api/v1/system/policies", NULL, &out);
-    int64_t took = mono_ms() - t0;
-    struct timespec settle = {0, 300000000L};
-    nanosleep(&settle, NULL);
-    int asked = atomic_load(&g_rci.asked);
-    harness_stop(h);
-    firc_kn_policies_stop(p);
-    g_policies = NULL;
-    const cJSON *first = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(out, "policies"), 0);
-    const cJSON *name = cJSON_GetObjectItemCaseSensitive(first, "name");
-    char got[16];
-    snprintf(got, sizeof got, "%s", cJSON_IsString(name) ? name->valuestring : "(none)");
-    cJSON_Delete(out);
-    ASSERT_EQ(200, st);
-    ASSERT_STR_EQm("answered from the round", "Policy0", got);
-    ASSERT_EQm("the round under way at start serves it", 1, asked);
-    ASSERT_LT(took, 700);
-    PASS();
-}
-
-/* catches: a deferred answer waiting past its bound for a round that does not end, or never ending */
-TEST a_round_that_does_not_end_still_gets_an_answer_in_two_seconds(void) {
-    rci_reset(4000);
-    firc_kn_policies_t *p = firc_kn_policies_start_for_test(hosts_get, &g_rci, 3600);
-    ASSERT(p != NULL);
-    firc_kn_policy_map_t *m = NULL;
-    firc_err_t perr = firc_kn_policy_map_parse("{\"host\":[{\"mac\":\"AA:BB:CC:DD:EE:01\",\"name\":\"TV\","
-                                               "\"ip\":\"192.168.1.5\",\"policy\":\"Policy0\",\"active\":true}]}",
-                                               NULL, &m);
-    if (perr == FIRC_OK) { firc_kn_policies_swap(p, m); }
-    g_policies = p;
-    harness_t *h = harness_start(false);
-    ASSERT(h != NULL);
-    cJSON *out = NULL;
-    int64_t t0 = mono_ms();
-    int st = do_request("GET", "/api/v1/system/hosts", NULL, &out);
-    int64_t took = mono_ms() - t0;
-    harness_stop(h);
-    firc_kn_policies_stop(p);
-    g_policies = NULL;
-    char got[16];
-    snprintf(got, sizeof got, "%s", tv_policy(out));
-    cJSON_Delete(out);
-    ASSERT_EQ(FIRC_OK, perr);
-    ASSERT_EQ(200, st);
-    ASSERT_STR_EQm("the map held", "Policy0", got);
-    ASSERT_GTm("waited for the round", took, 1900);
-    ASSERT_LTm("but no longer than the bound", took, 2300);
-    PASS();
-}
-
-/* catches: a client leaving a deferred answer taking the loop down or leaking the answer */
-TEST a_client_that_leaves_a_deferred_answer_costs_nothing(void) {
-    rci_reset(1500);
-    firc_kn_policies_t *p = firc_kn_policies_start_for_test(hosts_get, &g_rci, 3600);
-    ASSERT(p != NULL);
-    g_policies = p;
-    harness_t *h = harness_start(false);
-    ASSERT(h != NULL);
-    int fd = connect_tcp(TEST_PORT);
-    const char req[] = "GET /api/v1/system/hosts HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
-    ssize_t sent = fd >= 0 ? send(fd, req, sizeof req - 1, 0) : -1;
-    struct timespec ts = {0, 200000000L};
-    nanosleep(&ts, NULL);
-    if (fd >= 0) { close(fd); }
-    struct timespec ts2 = {2, 200000000L};
-    nanosleep(&ts2, NULL);
-    cJSON *out = NULL;
-    int st = do_request("GET", "/api/v1/system/events", NULL, &out);
-    cJSON_Delete(out);
-    harness_stop(h);
-    firc_kn_policies_stop(p);
-    g_policies = NULL;
-    ASSERT(sent > 0);
-    ASSERT_EQm("the loop keeps serving", 200, st);
-    PASS();
-}
-
-static void *hosts_call_thread(void *ud) {
-    iface_call_t *c = ud;
-    c->status = do_request("GET", "/api/v1/system/hosts", NULL, &c->out);
-    return NULL;
-}
-
-/* catches: a stop leaving a deferred hosts answer or its timer behind */
-TEST a_stop_drops_a_deferred_hosts_answer(void) {
-    rci_reset(3000);
-    firc_kn_policies_t *p = firc_kn_policies_start_for_test(hosts_get, &g_rci, 3600);
-    ASSERT(p != NULL);
-    g_policies = p;
-    harness_t *h = harness_start(false);
-    ASSERT(h != NULL);
-    iface_call_t c = {0};
-    pthread_create(&c.th, NULL, hosts_call_thread, &c);
-    struct timespec ts = {0, 300000000L};
-    nanosleep(&ts, NULL);
-    int64_t t0 = mono_ms();
-    harness_stop(h);
-    pthread_join(c.th, NULL);
-    int64_t took = mono_ms() - t0;
-    firc_kn_policies_stop(p);
-    g_policies = NULL;
-    cJSON_Delete(c.out);
-    ASSERT(c.status != 200);
-    ASSERT_LTm("the client is let go at once", took, 1000);
-    PASS();
-}
-
 GREATEST_MAIN_DEFS();
 
 int main(int argc, char **argv) {
@@ -2315,28 +2162,22 @@ int main(int argc, char **argv) {
     RUN_TEST(the_events_route_answers_what_the_daemon_said);
     RUN_TEST(each_level_has_its_name_in_the_events);
     RUN_TEST(a_tunnel_line_names_its_device_as_the_source);
-    RUN_TEST(the_resolvers_route_answers_a_list);
+    RUN_TEST(removed_routes_answer_not_found);
     RUN_TEST(list_interfaces_includes_blackhole_first);
     RUN_TEST(list_interfaces_includes_block_after_blackhole);
     RUN_TEST(a_tunnel_device_is_named_by_its_description);
     RUN_TEST(a_tunnel_description_wins_over_an_alias);
     RUN_TEST(save_config_writes_file);
     RUN_TEST(save_config_noop_without_path);
-    RUN_TEST(netfilterd_hook_ok_and_bad_json);
-    RUN_TEST(an_ndm_layer_event_reaches_the_interface_watcher);
     RUN_TEST(a_dns_event_is_answered_with_every_field);
     RUN_TEST(every_resolver_source_has_its_name);
     RUN_TEST(a_blocked_event_is_named_blocked_and_local);
     RUN_TEST(a_bypass_event_is_answered_with_every_field);
     RUN_TEST(a_bypass_event_without_a_last_answer_has_no_last);
-    RUN_TEST(only_loopback_ezcfg_and_radio_names_are_hidden);
-    RUN_TEST(the_hosts_route_answers_the_refreshers_table);
+    RUN_TEST(only_loopback_is_hidden);
+    RUN_TEST(the_hosts_route_answers_no_hosts_without_a_device_table);
+    RUN_TEST(every_host_answers_one_device_of_the_device_table);
     RUN_TEST(the_pool_route_answers_counts_and_history);
-    RUN_TEST(a_stale_host_list_is_read_again_before_the_answer);
-    RUN_TEST(the_policies_wait_for_a_first_round_under_way);
-    RUN_TEST(a_round_that_does_not_end_still_gets_an_answer_in_two_seconds);
-    RUN_TEST(a_client_that_leaves_a_deferred_answer_costs_nothing);
-    RUN_TEST(a_stop_drops_a_deferred_hosts_answer);
     RUN_TEST(the_netfilter_route_says_whether_the_committer_is_failing);
     RUN_TEST(the_netfilter_route_says_the_first_write_is_pending);
     RUN_TEST(each_interface_gets_its_role);
@@ -2345,12 +2186,12 @@ int main(int argc, char **argv) {
     RUN_TEST(ifnet4_link_first_prefers_lan_nets);
     RUN_TEST(hosts_mark_flags_devices_outside_link);
     RUN_TEST(hosts_mark_running_reads_the_running_settings);
-    RUN_TEST(the_list_holds_what_ndms_knows_and_every_tunnel);
-    RUN_TEST(without_ndms_data_the_list_falls_back_to_the_shape_rules);
-    RUN_TEST(the_interfaces_route_answers_role_description_and_ndms_name);
-    RUN_TEST(a_slow_rci_does_not_hold_up_the_loop);
-    RUN_TEST(callers_at_once_share_one_rci_read);
-    RUN_TEST(a_stop_during_an_rci_read_waits_for_it);
+    RUN_TEST(the_list_holds_every_interface_but_loopback);
+    RUN_TEST(without_metadata_the_roles_come_from_the_shape_rules);
+    RUN_TEST(the_interfaces_route_answers_role_and_alias);
+    RUN_TEST(a_slow_iface_read_does_not_hold_up_the_loop);
+    RUN_TEST(callers_at_once_share_one_iface_read);
+    RUN_TEST(a_stop_during_an_iface_read_waits_for_it);
     RUN_TEST(dnsstats_aggregates_by_name_and_filters_by_device);
     RUN_TEST(dnsstats_pages_and_searches);
     RUN_TEST(dnsstats_requests_in_a_row_answer_apart);

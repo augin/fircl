@@ -24,9 +24,8 @@ struct firc_dns_pipeline {
     void *v6_ud;
     firc_dns_cross_fn cross_fn;
     void *cross_ud;
-    firc_devsel_policy_fn policy_fn;
     firc_devsel_device_fn device_fn;
-    void *policy_ud;
+    void *device_ud;
     firc_ruleset_snapshot_t *snapshot; /* owned */
     uint32_t failing_rcode;
     uint64_t failing_count;
@@ -105,12 +104,10 @@ void firc_dns_pipeline_set_unmatched_ttl(firc_dns_pipeline_t *p, uint32_t secs)
     p->unmatched_ttl_secs = secs;
 }
 
-void firc_dns_pipeline_set_policy_resolver(firc_dns_pipeline_t *p, firc_devsel_policy_fn fn,
-                                           firc_devsel_device_fn device, void *ud)
+void firc_dns_pipeline_set_device_resolver(firc_dns_pipeline_t *p, firc_devsel_device_fn device, void *ud)
 {
-    p->policy_fn = fn;
     p->device_fn = device;
-    p->policy_ud = ud;
+    p->device_ud = ud;
 }
 
 static void fold_ascii(char *s)
@@ -212,8 +209,8 @@ static bool covered(const firc_dns_pipeline_t *p, const firc_ip_t *client)
     if (client == NULL || p->snapshot == NULL || p->snapshot->n_groups == 0) { return false; }
     if (p->someone_covers_all) { return true; }
     for (size_t i = 0; i < p->snapshot->n_groups; i++) {
-        if (firc_devsel_allows(p->snapshot->groups[i]->devices, client, p->policy_fn, p->device_fn,
-                               p->policy_ud)) {
+        if (firc_devsel_allows(p->snapshot->groups[i]->devices, client, p->device_fn,
+                               p->device_ud)) {
             return true;
         }
     }
@@ -472,7 +469,7 @@ firc_dns_verdict_t firc_dns_pipeline_cross_answer(firc_dns_pipeline_t *p, firc_d
         return FIRC_DNS_PASS;
     }
     const firc_group_snapshot_t *owner =
-        firc_ruleset_snapshot_owner(p->snapshot, qname, client, p->policy_fn, p->device_fn, p->policy_ud, NULL);
+        firc_ruleset_snapshot_owner(p->snapshot, qname, client, p->device_fn, p->device_ud, NULL);
     if (owner == NULL || owner->block >= 0 || owner->dns_only) { return FIRC_DNS_PASS; }
 
     firc_event_t ev_store;
@@ -516,7 +513,7 @@ firc_dns_verdict_t firc_dns_pipeline_handle_message_from(firc_dns_pipeline_t *p,
     char qname[FIRC_DNS_MAX_NAME * 4 + 2];
     const firc_group_snapshot_t *owner = NULL, *matched = NULL;
     if (firc_dns_msg_queried_name(msg, qname, sizeof(qname))) {
-        owner = firc_ruleset_snapshot_owner(p->snapshot, qname, client, p->policy_fn, p->device_fn, p->policy_ud,
+        owner = firc_ruleset_snapshot_owner(p->snapshot, qname, client, p->device_fn, p->device_ud,
                                             &matched);
     } else {
         qname[0] = '\0';
@@ -662,7 +659,7 @@ void firc_dns_pipeline_note_blocked(firc_dns_pipeline_t *p, const firc_dns_msg_t
     char qname[FIRC_DNS_MAX_NAME * 4 + 2];
     if (!firc_dns_msg_queried_name(query, qname, sizeof(qname))) { qname[0] = '\0'; }
     const firc_group_snapshot_t *owner = qname[0] != '\0' && p->snapshot != NULL
-        ? firc_ruleset_snapshot_owner(p->snapshot, qname, client, p->policy_fn, p->device_fn, p->policy_ud, NULL)
+        ? firc_ruleset_snapshot_owner(p->snapshot, qname, client, p->device_fn, p->device_ud, NULL)
         : NULL;
     note_blocked(p, query, (int64_t)time(NULL), client, qname, owner, answer);
 }
@@ -673,5 +670,5 @@ const firc_group_snapshot_t *firc_dns_pipeline_owner(firc_dns_pipeline_t *p, con
     if (p == NULL || p->snapshot == NULL || query == NULL) { return NULL; }
     char qname[FIRC_DNS_MAX_NAME * 4 + 2];
     if (!firc_dns_msg_queried_name(query, qname, sizeof(qname))) { return NULL; }
-    return firc_ruleset_snapshot_owner(p->snapshot, qname, client, p->policy_fn, p->device_fn, p->policy_ud, NULL);
+    return firc_ruleset_snapshot_owner(p->snapshot, qname, client, p->device_fn, p->device_ud, NULL);
 }

@@ -1,0 +1,18 @@
+#!/bin/sh
+
+case "${1:-}" in
+  purge)
+    rm -rf /var/lib/firc
+    rm -rf /run/firc
+    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+      systemctl disable firc.service >/dev/null 2>&1 || true
+    fi
+    ;;
+  remove|upgrade|failed-upgrade|abort-install|abort-upgrade|disappear) ;;
+esac
+
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+
+exit 0

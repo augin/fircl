@@ -90,7 +90,7 @@ static firc_err_t append_group(firc_ruleset_snapshot_t *snap, const firc_group_t
 }
 
 const firc_group_snapshot_t *firc_ruleset_snapshot_owner(const firc_ruleset_snapshot_t *snap, const char *name,
-                                                         const firc_ip_t *client, firc_devsel_policy_fn policy,
+                                                         const firc_ip_t *client,
                                                          firc_devsel_device_fn device, void *ud,
                                                          const firc_group_snapshot_t **first)
 {
@@ -100,7 +100,7 @@ const firc_group_snapshot_t *firc_ruleset_snapshot_owner(const firc_ruleset_snap
         const firc_group_snapshot_t *g = snap->groups[i];
         if (g == NULL || !firc_matcher_match(g->matcher, name)) { continue; }
         if (first != NULL && *first == NULL) { *first = g; }
-        if (firc_devsel_allows(g->devices, client, policy, device, ud)) { return g; }
+        if (firc_devsel_allows(g->devices, client, device, ud)) { return g; }
     }
     return NULL;
 }

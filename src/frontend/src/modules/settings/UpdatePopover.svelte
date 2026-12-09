@@ -107,11 +107,11 @@
           {:else if status.kind === "not-installed"}
             <span class="title">{t("The install failed")}</span>
             <span class="sub">
-              {t("{version} not installed, opkg exit {code}")
+              {t("{version} not installed, dpkg exit {code}")
                 .replace("{version}", () => status.version)
                 .replace("{code}", String(status.code))}
             </span>
-            <span class="more">{t("What opkg printed")}</span>
+            <span class="more">{t("What dpkg printed")}</span>
           {:else if status.kind === "check-failed"}
             <span class="title">{t("Check failed")}</span>
             <span class="sub">{status.error}</span>

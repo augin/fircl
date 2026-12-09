@@ -226,14 +226,14 @@ TEST a_device_used_twice_is_refused(void) {
     PASS();
 }
 
-/* catches: tunvless0 and opkgtun0 both accepted, sharing one device number */
-TEST an_opkgtun_device_shares_the_tunvless_numbers(void) {
+/* catches: an opkgtun<N> device taken for a tunnel device; those devices are gone */
+TEST an_opkgtun_device_is_refused(void) {
     char doc[2048] = "tunnels:\n";
     tun_text(doc + strlen(doc), sizeof doc - strlen(doc), "a1", "tunvless0", "auto", "1", "site", LINK);
     tun_text(doc + strlen(doc), sizeof doc - strlen(doc), "b1", "opkgtun0", "auto", "1", "site", LINK);
-    ASSERT(refused(doc, "tunnels[1].device", "used twice"));
-    ASSERT(refused_one("a1", "opkgtun100", "auto", "1", "site", LINK, "tunnels[0].device",
-                       "opkgtun<N> needs N 0..16, the router's limit for OpkgTun"));
+    ASSERT(refused(doc, "tunnels[1].device", "must start with tunvless"));
+    ASSERT(refused_one("a1", "opkgtun16", "auto", "1", "site", LINK, "tunnels[0].device", "must start with tunvless"));
+    ASSERT(refused_one("a1", "opkgtun100", "auto", "1", "site", LINK, "tunnels[0].device", "must start with tunvless"));
     PASS();
 }
 
@@ -937,41 +937,10 @@ TEST an_enable_that_is_not_a_bool_is_refused(void) {
     PASS();
 }
 
-/* catches: routerPolicies accepted on a tunvless device, or refused on an opkgtun one */
-TEST router_policies_need_an_opkg_device(void) {
-    ASSERT(with_extra("    routerPolicies: true\n", "tunnels[0].routerPolicies", "routerPolicies needs an opkgtun<N> device"));
-    ASSERT(loads_extra("    routerPolicies: false\n"));
-    static const char opkg[] = "tunnels:\n  - id: a1\n    device: opkgtun3\n    routerPolicies: true\n    sources:\n" LINK;
-    firc_tunnels_t t = {0};
-    firc_tun_err_t e = {0};
-    ASSERT_EQ(FIRC_OK, firc_tunnels_load_buffer(&t, opkg, sizeof opkg - 1, &e));
-    ASSERT(t.t[0].router_policies);
-    firc_tunnels_free(&t);
-    ASSERT(with_extra("    routerPolicies: yes\n", "tunnels[0].routerPolicies", "true or false"));
-    PASS();
-}
-
-/* catches: the switch on by default, lost on save, or written when off */
-TEST router_policies_default_off_and_round_trip(void) {
-    static const char off[] = "tunnels:\n  - id: a1\n    device: opkgtun3\n    sources:\n" LINK;
-    static const char on[] = "tunnels:\n  - id: a1\n    device: opkgtun3\n    routerPolicies: true\n    sources:\n" LINK;
-    firc_tunnels_t b = {0};
-    char file[4096];
-    ASSERT(save_and_reload(off, &b, file, sizeof file));
-    ASSERT_FALSE(b.t[0].router_policies);
-    ASSERT(strstr(file, "routerPolicies") == NULL);
-    firc_tunnels_free(&b);
-    ASSERT(save_and_reload(on, &b, file, sizeof file));
-    ASSERT(b.t[0].router_policies);
-    ASSERT(strstr(file, "\n  routerPolicies: true\n") != NULL);
-    firc_tunnels_free(&b);
-    PASS();
-}
-
-/* catches: a flip of the switch read as an argv change, which would restart the child */
-TEST router_policies_do_not_change_the_argv(void) {
-    static const char base[] = "tunnels:\n  - id: x1\n    device: opkgtun3\n    active: 1\n    sources:\n" LINK;
-    ASSERT_EQ(3, same_after_in(base, "active: 1", "active: 1\n    routerPolicies: true"));
+/* catches: the removed routerPolicies key still read */
+TEST router_policies_is_an_unknown_key(void) {
+    ASSERT(with_extra("    routerPolicies: true\n", "tunnels[0].routerPolicies", "unknown key"));
+    ASSERT(with_extra("    routerPolicies: false\n", "tunnels[0].routerPolicies", "unknown key"));
     PASS();
 }
 
@@ -1097,7 +1066,7 @@ TEST desync_rejects_inbounds(void) {
 
 TEST desync_rejects_opkgtun_device(void) {
     ASSERT(refused("tunnels:\n  - id: d1\n    device: opkgtun0\n    desync: true\n", "tunnels[0].device",
-                   "a desync tunnel needs a tunvless<N> device"));
+                   "must start with tunvless"));
     PASS();
 }
 
@@ -1581,11 +1550,10 @@ TEST the_tcp_port_is_3600_plus_the_device_number(void) {
     PASS();
 }
 
-/* catches: +8, the tunvless stem's length, which gives 3552 and 3602 */
-TEST an_opkg_tunnel_s_kernel_tcp_port_is_3600_plus_n(void) {
-    ASSERT_EQ(3603, port_of("opkgtun3", true, true));
-    ASSERT_EQ(3612, port_of("opkgtun12", true, true));
-    ASSERT_EQ(3616, port_of("opkgtun16", true, true));
+/* catches: a kernel-TCP port handed to a device that is not a tunnel's */
+TEST a_device_outside_tunvless_gets_no_tcp_port(void) {
+    ASSERT_EQ(0, port_of("opkgtun3", true, true));
+    ASSERT_EQ(0, port_of("opkgtun16", true, true));
     ASSERT_EQ(3642, port_of("tunvless42", true, true));
     PASS();
 }
@@ -1620,26 +1588,13 @@ TEST an_uplink_through_a_foreign_opkgtun_is_allowed(void) {
 /* catches: an iface uplink onto another tunnel's device bypassing the cycle check */
 TEST an_uplink_through_a_configured_device_is_refused(void) {
     char doc[2048] = "tunnels:\n";
-    tun_text(doc + strlen(doc), sizeof doc - strlen(doc), "a1", "tunvless0", "iface:opkgtun3", "1", "site", LINK);
-    tun_text(doc + strlen(doc), sizeof doc - strlen(doc), "b1", "opkgtun3", "auto", "1", "site", LINK);
+    tun_text(doc + strlen(doc), sizeof doc - strlen(doc), "a1", "tunvless0", "iface:tunvless3", "1", "site", LINK);
+    tun_text(doc + strlen(doc), sizeof doc - strlen(doc), "b1", "tunvless3", "auto", "1", "site", LINK);
     ASSERT(refused(doc, "tunnels[0].uplink", "use tunnel:<id> to chain tunnels"));
     char back[2048] = "tunnels:\n";
     tun_text(back + strlen(back), sizeof back - strlen(back), "a1", "tunvless0", "auto", "1", "site", LINK);
-    tun_text(back + strlen(back), sizeof back - strlen(back), "b1", "opkgtun3", "iface:tunvless0", "1", "site", LINK);
+    tun_text(back + strlen(back), sizeof back - strlen(back), "b1", "tunvless3", "iface:tunvless0", "1", "site", LINK);
     ASSERT(refused(back, "tunnels[1].uplink", "use tunnel:<id> to chain tunnels"));
-    PASS();
-}
-
-/* catches: the PR's single 0..99 bound for both stems, or the opkgtun bound put on tunvless */
-TEST an_opkg_device_above_16_is_refused(void) {
-    ASSERT(refused_one("a1", "opkgtun17", "auto", "1", "site", LINK, "tunnels[0].device",
-                       "opkgtun<N> needs N 0..16, the router's limit for OpkgTun"));
-    char doc[2048] = "tunnels:\n";
-    tun_text(doc + strlen(doc), sizeof doc - strlen(doc), "a1", "opkgtun16", "auto", "1", "site", LINK);
-    ASSERT(loads(doc));
-    char tv[2048] = "tunnels:\n";
-    tun_text(tv + strlen(tv), sizeof tv - strlen(tv), "a1", "tunvless17", "auto", "1", "site", LINK);
-    ASSERT(loads(tv));
     PASS();
 }
 
@@ -1689,7 +1644,7 @@ int main(int argc, char **argv) {
     RUN_TEST(the_saved_file_is_mode_0600);
     RUN_TEST(a_link_with_yaml_syntax_survives_save_and_load);
     RUN_TEST(a_device_used_twice_is_refused);
-    RUN_TEST(an_opkgtun_device_shares_the_tunvless_numbers);
+    RUN_TEST(an_opkgtun_device_is_refused);
     RUN_TEST(a_device_outside_tunvless_is_refused);
     RUN_TEST(a_tunvless_suffix_that_is_not_a_small_number_is_refused);
     RUN_TEST(an_uplink_through_itself_is_refused);
@@ -1747,7 +1702,6 @@ int main(int argc, char **argv) {
     RUN_TEST(a_link_with_whitespace_is_refused);
     RUN_TEST(an_uplink_through_a_foreign_opkgtun_is_allowed);
     RUN_TEST(an_uplink_through_a_configured_device_is_refused);
-    RUN_TEST(an_opkg_device_above_16_is_refused);
     RUN_TEST(an_enabled_tunnel_without_sources_is_refused);
     RUN_TEST(kernel_tcp_loads_saves_and_refuses_a_non_bool);
     RUN_TEST(kernel_tcp_is_argv_affecting);
@@ -1758,7 +1712,7 @@ int main(int argc, char **argv) {
     RUN_TEST(fingerprint_safari_is_refused);
     RUN_TEST(a_fingerprint_change_restarts);
     RUN_TEST(the_tcp_port_is_3600_plus_the_device_number);
-    RUN_TEST(an_opkg_tunnel_s_kernel_tcp_port_is_3600_plus_n);
+    RUN_TEST(a_device_outside_tunvless_gets_no_tcp_port);
     RUN_TEST(inbounds_load_and_save_back);
     RUN_TEST(no_inbounds_are_not_written);
     RUN_TEST(inbound_port_out_of_range);
@@ -1774,8 +1728,6 @@ int main(int argc, char **argv) {
     RUN_TEST(seventeen_inbounds_refused);
     RUN_TEST(inbounds_shape_is_checked);
     RUN_TEST(inbounds_change_nothing_sent_and_no_restart);
-    RUN_TEST(router_policies_need_an_opkg_device);
-    RUN_TEST(router_policies_default_off_and_round_trip);
-    RUN_TEST(router_policies_do_not_change_the_argv);
+    RUN_TEST(router_policies_is_an_unknown_key);
     GREATEST_MAIN_END();
 }

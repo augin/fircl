@@ -12,14 +12,14 @@ const NONE = {
 };
 
 const HOSTS = [
-  host("aa:00:00:00:00:03", "Phone", "192.168.1.7", ["fd00::7"]),
-  host("aa:00:00:00:00:01", "Living room TV", "192.168.1.5", ["fd00::5"]),
-  host("aa:00:00:00:00:02", "Desktop", "192.168.1.42"),
+  host("aa:00:00:00:00:03", "aa:00:00:00:00:03", "192.168.1.7", ["fd00::7"]),
+  host("aa:00:00:00:00:01", "aa:00:00:00:00:01", "192.168.1.5", ["fd00::5"]),
+  host("aa:00:00:00:00:02", "aa:00:00:00:00:02", "192.168.1.42"),
   host("", "", "192.168.1.8"),
 ];
 
 function host(mac: string, name: string, ip: string, ip6: string[] = []) {
-  return { mac, name, ip, ip6, active: true, registered: true, policy: "" };
+  return { mac, ip, ip6 };
 }
 
 type Owner = { id: string; name: string; interface: string; blocked: boolean } | null;
@@ -270,7 +270,7 @@ test.describe("DNS stats", () => {
     await expect(printer.locator(".already")).toHaveCount(0);
     const ya = row(page, "ya.ru");
     await expect(ya.locator(".total")).toHaveText("115");
-    await expect(ya.locator(".dev .dn")).toHaveText(["Phone", "Desktop"]);
+    await expect(ya.locator(".dev .dn")).toHaveText(["aa:00:00:00:00:03", "aa:00:00:00:00:02"]);
     await expect(ya.locator(".dev .da")).toHaveText(["192.168.1.7", "192.168.1.42"]);
     await expect(ya.locator(".last")).toHaveText("только что");
     await expect(row(page, "googlevideo.com").locator(".more")).toHaveText("и ещё 1");
@@ -337,11 +337,11 @@ test.describe("DNS stats", () => {
   // Catches a device's v6 left out of device=, or the narrowing done on the page instead of the daemon.
   test("the device select narrows the rows", async ({ page }) => {
     const daemon = await setup(page, [ADS_GROUP]);
-    await pickDevice(page, "Phone");
+    await pickDevice(page, "aa:00:00:00:00:03");
     await expect(page.locator(".stats-row .dom")).toHaveText(["ya.ru", "googlevideo.com"]);
     expect(daemon.stats.at(-1)!.searchParams.get("device")).toBe("192.168.1.7,fd00::7");
     await expect(row(page, "ya.ru").locator(".total")).toHaveText("100");
-    await expect(row(page, "ya.ru").locator(".dev .dn")).toHaveText(["Phone"]);
+    await expect(row(page, "ya.ru").locator(".dev .dn")).toHaveText(["aa:00:00:00:00:03"]);
     await expect(page.locator(".stats-sum")).toContainText("141 запрос · 2 домена");
 
     await pickDevice(page, "все устройства");
@@ -435,7 +435,7 @@ test.describe("DNS stats", () => {
     page,
   }) => {
     const daemon = await setup(page, [ADS_GROUP, KIDS_GROUP]);
-    await pickDevice(page, "Phone");
+    await pickDevice(page, "aa:00:00:00:00:03");
     let pop = await openBlock(page, "googlevideo.com");
     await expect(pop.getByRole("radio", { name: "для всех" })).toHaveAttribute(
       "aria-checked",
@@ -452,7 +452,7 @@ test.describe("DNS stats", () => {
     ).toBeVisible();
     await expect(row(page, "googlevideo.com").locator(".already")).toHaveCount(0);
 
-    await pickDevice(page, "Desktop");
+    await pickDevice(page, "aa:00:00:00:00:02");
     pop = await openBlock(page, "github.com");
     await pop.getByRole("radio", { name: "только для Desktop" }).click();
     await expect(pop.locator(".bp-line")).toHaveText(
@@ -536,7 +536,7 @@ test.describe("DNS stats", () => {
     const pop = await openBlock(page, "tiktok.com");
     await expect(pop.locator(".bp-line")).toHaveText("в группу «Ads»");
     await page.keyboard.press("Escape");
-    await pickDevice(page, "Phone");
+    await pickDevice(page, "aa:00:00:00:00:03");
     await expect(row(page, "tiktok.com").locator(".already")).toHaveText("в «Kids block»");
   });
 
@@ -592,7 +592,7 @@ test.describe("DNS stats", () => {
     const more = row(page, "googlevideo.com").getByRole("button", { name: "и ещё 21" });
     await more.click();
     const panel = page.locator(".more-panel");
-    await expect(panel.locator(".mp-row .dn")).toHaveText(["Living room TV", "Phone", "Desktop"]);
+    await expect(panel.locator(".mp-row .dn")).toHaveText(["aa:00:00:00:00:01", "aa:00:00:00:00:03", "aa:00:00:00:00:02"]);
     await expect(panel.locator(".mp-q")).toHaveText(["170", "41", "10"]);
     await expect(panel.locator(".mp-rest")).toHaveText("ещё адресов, спрашивавших реже: 20");
   });

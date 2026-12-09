@@ -35,7 +35,7 @@ export type UpdateRes = {
   state: UpdateState;
   progress: { bytes: number; total: number } | null;
   error: string | null;
-  result: { version: string; opkgExit: number; finishedAt: number; log: string } | null;
+  result: { version: string; installExit: number; finishedAt: number; log: string } | null;
 };
 
 export type RateLimited = { error?: string; resetAt?: number | null };
@@ -100,7 +100,7 @@ const sameRelease = (installed: Release, target: Release | null) =>
 export function landed(res: UpdateRes): boolean {
   return (
     res.result !== null &&
-    res.result.opkgExit === 0 &&
+    res.result.installExit === 0 &&
     sameRelease(res.installed, tagRelease(res.result.version))
   );
 }
@@ -110,7 +110,7 @@ const RELEASE = /^(\d{1,9})\.(\d{1,9})\.(\d{1,9})$/;
 const LEADING = /^(\d{1,9})\.(\d{1,9})\.(\d{1,9})/;
 
 export function resultCurrent(res: UpdateRes): boolean {
-  if (res.result?.opkgExit === 0) return landed(res);
+  if (res.result?.installExit === 0) return landed(res);
   const target = res.result === null ? null : tagRelease(res.result.version);
   const installed = LEADING.exec(res.installed.version);
   if (target === null || installed === null) return true;
@@ -183,7 +183,7 @@ export function updateStatus(
   if (ui.checking) return { kind: "checking" };
   if (res.state === "failed" && res.error) return { kind: "install-failed", error: res.error };
   if (res.result !== null && resultCurrent(res) && !landed(res)) {
-    return { kind: "not-installed", version: res.result.version, code: res.result.opkgExit };
+    return { kind: "not-installed", version: res.result.version, code: res.result.installExit };
   }
   if (ui.checkError) return { kind: "check-failed", error: ui.checkError };
   if (check?.error) return { kind: "check-failed", error: check.error };

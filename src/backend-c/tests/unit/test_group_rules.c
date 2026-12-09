@@ -866,8 +866,8 @@ TEST everyone_except_a_denied_address_is_one_return_and_one_mark(void)
     PASS();
 }
 
-/* Catches: a policy mark written unmasked, with a leading zero, under another mask, or misplaced. */
-TEST a_policy_is_matched_by_its_mark_outside_firc_s_bits(void)
+/* Catches: a mark source written unmasked, with a leading zero, under another mask, or misplaced. */
+TEST a_mark_source_is_matched_outside_firc_s_bits(void)
 {
     firc_nf_source_t allow[] = {mark_src(0x0f00faabu)};
     firc_nf_source_t deny[] = {mark_src(0x0ffffaadu)};
@@ -1678,7 +1678,7 @@ int main(int argc, char **argv)
     RUN_TEST(a_selector_group_s_subnet_rule_jumps_to_its_devices_chain);
     RUN_TEST(a_group_without_a_selector_keeps_its_subnet_mark_and_connmark);
     RUN_TEST(everyone_except_a_denied_address_is_one_return_and_one_mark);
-    RUN_TEST(a_policy_is_matched_by_its_mark_outside_firc_s_bits);
+    RUN_TEST(a_mark_source_is_matched_outside_firc_s_bits);
     RUN_TEST(each_family_gets_its_own_sources);
     RUN_TEST(a_whole_family_entry_is_written_without_a_source);
     RUN_TEST(an_allow_list_that_renders_nothing_marks_nobody);

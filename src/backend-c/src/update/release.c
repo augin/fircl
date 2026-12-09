@@ -77,7 +77,7 @@ void firc_version_text(const firc_version_t *v, char *buf, size_t cap) {
 }
 
 size_t firc_release_asset_name(char *buf, size_t cap, const firc_version_t *v, const char *target) {
-    int n = snprintf(buf, cap, "firc_%u.%u.%u-%u_entware_%s.ipk", (unsigned)v->major, (unsigned)v->minor,
+    int n = snprintf(buf, cap, "firc_%u.%u.%u-%u_%s.deb", (unsigned)v->major, (unsigned)v->minor,
                      (unsigned)v->patch, (unsigned)v->revision, target);
     return n < 0 ? 0 : (size_t)n;
 }

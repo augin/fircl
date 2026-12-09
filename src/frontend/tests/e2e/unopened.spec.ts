@@ -12,7 +12,7 @@ const HOSTS = [
 ];
 
 function host(mac: string, name: string, ip: string) {
-  return { mac, name, ip, ip6: [], active: true, registered: true, policy: "" };
+  return { mac, ip, ip6: [] };
 }
 
 function candidate(domain: string, hostName: string, why: string, extra = {}) {

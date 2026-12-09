@@ -7,7 +7,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/epoll.h>
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
@@ -17,52 +16,12 @@
 #include "firc/mark.h"
 #include "firc/tunnet.h"
 #include "firc/tunnodes.h"
-#include "firc/tunvless_name.h"
 #include "firc/tunwatch.h"
 #include "firc/utf8.h"
 #include "vlink.h"
 
 #define WATCH_MS 15000
-#define GUARD_MS 1000
-#define GUARD_BOUND_MS 5000
-#define GUARD_OTHER_MS 5000
-#define GUARD_CLEAN_MS 5000
-#define FLAP_WINDOW_MS 600000
-#define FLAP_MAX 3
 #define GUARD_OIFS 32
-#define OPKG_N (FIRC_OPKGTUN_MAX + 1)
-#define TRIP_TEXT "router policies: the router made %s its main default; its default route is removed"
-#define LATCH_TEXT "the router keeps making %s its main default; router policies are off for it until the next edit"
-#define BOUND_TEXT "router policies: the default route could not be removed; the tunnel is stopped"
-
-typedef struct {
-    bool named;
-    bool removing;
-    bool gone;
-    firc_opkgtun_want_t w;
-    uint32_t recheck;
-    uint32_t turn;
-    bool have_seen;
-    firc_opkgtun_seen_t seen;
-    bool waiting;
-    char wait_id[16];
-    uint32_t wait_gen;
-    bool route_ok;
-    bool live;
-    int64_t live_since;
-    uint32_t checked;
-    bool clean;
-    int64_t clean_since;
-    bool tripped;
-    int64_t trip_at;
-    uint32_t trip_reads;
-    bool cut;
-    bool other;
-    int64_t other_since;
-    int64_t flaps[FLAP_MAX];
-    size_t n_flaps;
-    bool latched;
-} orec_t;
 
 typedef struct {
     char id[16];
@@ -162,11 +121,7 @@ struct firc_tunrun {
     uint64_t kb_rx[FIRC_KTCP_DEVICES], kb_tx[FIRC_KTCP_DEVICES];
     bool ktcp_unusable;
     int watch_timer;
-    int guard_timer;
     int64_t (*now)(void);
-    bool has_router;
-    firc_tunrun_router_t router;
-    orec_t orec[OPKG_N];
 };
 
 bool firc_tun_journal_line(const firc_tev_t *ev, char *buf, size_t cap, firc_log_level_t *level)
@@ -1097,42 +1052,9 @@ static void drain(firc_tunrun_t *t, const firc_tunnel_t *tun, firc_tunnet_uplink
     memset(u, 0, sizeof *u);
 }
 
-static int opkg_n(const char *device)
-{
-    int n = firc_tundev_is_opkg(device) ? firc_tundev_name_index(device) : -1;
-    return n >= 0 && n < OPKG_N ? n : -1;
-}
-
-static void send_wants(firc_tunrun_t *t)
-{
-    if (!t->has_router) {
-        return;
-    }
-    firc_opkgtun_want_t w[OPKG_N];
-    size_t k = 0;
-    for (int n = 0; n < OPKG_N; n++) {
-        const orec_t *o = &t->orec[n];
-        if (o->named) {
-            w[k] = o->w;
-            w[k].route = o->route_ok;
-            w[k].keep = !(o->have_seen && o->seen.route_reads > 0) && o->w.policies;
-            w[k].checked = o->checked;
-            k++;
-        } else if (o->removing && firc_tunsup_holds_device(t->sup, o->w.device)) {
-            w[k++] = o->w;
-        } else if (o->removing) {
-            memset(&w[k], 0, sizeof w[k]);
-            snprintf(w[k].name, sizeof w[k].name, "OpkgTun%u", (unsigned)n % OPKG_N);
-            snprintf(w[k].device, sizeof w[k].device, "opkgtun%u", (unsigned)n % OPKG_N);
-            w[k].n = n;
-            k++;
-        }
-    }
-    t->router.want(w, k, t->router.ud);
-}
-
 static void on_reap(const char *id, const char *device, pid_t pid, void *ud)
 {
+    (void)device;
     (void)pid;
     firc_tunrun_t *t = ud;
     ssize_t c = find(&t->cur, id);
@@ -1145,205 +1067,6 @@ static void on_reap(const char *id, const char *device, pid_t pid, void *ud)
             release(t, (size_t)d);
         }
     }
-    int n = opkg_n(device);
-    if (n >= 0 && !t->stopping && t->orec[n].removing && !firc_tunsup_holds_device(t->sup, device)) {
-        send_wants(t);
-    }
-}
-
-static void hold(orec_t *o, const char *id, uint32_t gen)
-{
-    o->waiting = true;
-    snprintf(o->wait_id, sizeof o->wait_id, "%s", id);
-    o->wait_gen = gen;
-}
-
-static firc_tun_gate_t gate(const char *id, const char *device, int n, uint32_t gen, void *ud)
-{
-    firc_tunrun_t *t = ud;
-    if (!t->has_router) {
-        return firc_tundev_is_opkg(device) ? FIRC_TUN_GATE_WAIT : FIRC_TUN_GATE_GO;
-    }
-    if (n < 0 || n >= OPKG_N) {
-        return FIRC_TUN_GATE_GO;
-    }
-    orec_t *o = &t->orec[n];
-    if (o->removing) {
-        hold(o, id, gen);
-        return FIRC_TUN_GATE_WAIT;
-    }
-    if (!firc_tundev_is_opkg(device) || !o->named) {
-        return FIRC_TUN_GATE_GO;
-    }
-    o->w.recheck = ++o->recheck;
-    hold(o, id, gen);
-    send_wants(t);
-    return FIRC_TUN_GATE_WAIT;
-}
-
-static void open_waiter(firc_tunrun_t *t, orec_t *o)
-{
-    if (o->waiting && !o->cut) {
-        o->waiting = false;
-        firc_tunsup_gate_open(t->sup, o->wait_id, o->wait_gen);
-    }
-}
-
-static void restart_bad(firc_tunrun_t *t, int n)
-{
-    firc_tun_state_t st[FIRC_TUN_MAX * 2];
-    size_t k = firc_tunsup_states(t->sup, st, sizeof st / sizeof st[0]);
-    for (size_t i = 0; i < k && i < sizeof st / sizeof st[0]; i++) {
-        if (st[i].status == FIRC_TUN_ST_BAD_CONFIG && firc_tundev_name_index(st[i].device) == n) {
-            (void)firc_tunsup_restart(t->sup, st[i].id);
-        }
-    }
-}
-
-static void removed(firc_tunrun_t *t, int n)
-{
-    orec_t *o = &t->orec[n];
-    o->removing = false;
-    o->gone = true;
-    o->have_seen = false;
-    t->router.pass(t->router.ud);
-    open_waiter(t, o);
-    restart_bad(t, n);
-}
-
-static int record_index(const char *name)
-{
-    static const char stem[] = "OpkgTun";
-    if (strncmp(name, stem, sizeof stem - 1) != 0) {
-        return -1;
-    }
-    char dev[16];
-    snprintf(dev, sizeof dev, "opkgtun%s", name + sizeof stem - 1);
-    return opkg_n(dev);
-}
-
-static bool route_wanted(const firc_tunrun_t *t, const orec_t *o, int64_t now)
-{
-    const firc_tunnel_t *tun = firc_tunnels_by_device(&t->cur, o->w.device);
-    bool may = tun != NULL && tun->enable && o->w.policies && !o->latched && !o->tripped;
-    bool settled = o->live && now - o->live_since >= GUARD_CLEAN_MS;
-    bool unchecked = o->have_seen && o->seen.route && o->seen.route_adds != o->checked;
-    bool kept = o->route_ok || (o->have_seen && o->seen.route);
-    return may && (settled || (kept && !unchecked));
-}
-
-static const char *take_switch(firc_tunrun_t *t, const char *device, bool up)
-{
-    if (t->path == NULL || !firc_tunnels_file_unchanged(&t->cur, t->path)) {
-        return "tunnels.yaml changed on disk since it was loaded";
-    }
-    firc_tunnels_t set = {0};
-    firc_tun_err_t e = {0};
-    if (firc_tunnels_load_file(&set, t->path, &e) != FIRC_OK) {
-        return "tunnels.yaml could not be read";
-    }
-    const char *why = NULL;
-    for (size_t i = 0; i < set.n; i++) {
-        if (strcmp(set.t[i].device, device) == 0) {
-            set.t[i].enable = up;
-        }
-    }
-    if (firc_tunnels_save_file(&set, t->path) != FIRC_OK) {
-        why = "tunnels.yaml could not be written";
-    } else {
-        (void)firc_tunrun_apply(t, &set);
-        if (set.t != NULL) {
-            why = "the change could not be applied";
-        }
-    }
-    firc_tunnels_free(&set);
-    return why;
-}
-
-static void router_switch(firc_tunrun_t *t, orec_t *o)
-{
-    char device[16];
-    memcpy(device, o->w.device, sizeof device);
-    bool up = o->seen.router_up;
-    const char *word = up ? "on" : "off";
-    const char *why = take_switch(t, device, up);
-    if (why == NULL) {
-        firc_log_from(FIRC_LOG_INFO, device, "switched %s in the router", word);
-        return;
-    }
-    firc_log_from(FIRC_LOG_WARN, device, "switched %s in the router, but %s; switched back %s", word, why,
-                  up ? "off" : "on");
-    o->w.turn = ++o->turn;
-    o->w.recheck = ++o->recheck;
-    send_wants(t);
-}
-
-static void on_router(firc_loop_t *loop, int fd, uint32_t events, void *ud)
-{
-    (void)loop;
-    (void)fd;
-    (void)events;
-    firc_tunrun_t *t = ud;
-    if (!t->has_router || t->stopped) {
-        return;
-    }
-    firc_opkgtun_seen_t v[FIRC_OPKGTUN_MAX_WANTS];
-    uint32_t swept = 0;
-    size_t m = t->router.seen(v, FIRC_OPKGTUN_MAX_WANTS, &swept, t->router.ud);
-    bool resend = false;
-    bool toggled[OPKG_N] = {false};
-    for (size_t i = 0; i < m && i < FIRC_OPKGTUN_MAX_WANTS; i++) {
-        int n = record_index(v[i].name);
-        if (n < 0) {
-            continue;
-        }
-        orec_t *o = &t->orec[n];
-        bool was_ready = o->have_seen && o->seen.state == FIRC_OPKG_READY && o->seen.removing == v[i].removing &&
-                         o->seen.rechecked == v[i].rechecked;
-        bool first_read = !(o->have_seen && o->seen.route_reads > 0) && v[i].route_reads > 0;
-        o->seen = v[i];
-        o->have_seen = true;
-        if (first_read && o->named && o->w.policies && !v[i].removing) {
-            o->route_ok = route_wanted(t, o, t->now());
-            resend = true;
-        }
-        if (v[i].removing) {
-            if (o->removing && v[i].state == FIRC_OPKG_READY && !firc_tunsup_holds_device(t->sup, o->w.device)) {
-                removed(t, n);
-                resend = true;
-            }
-            continue;
-        }
-        if (!o->named || v[i].state != FIRC_OPKG_READY) {
-            continue;
-        }
-        if (!was_ready) {
-            t->router.pass(t->router.ud);
-        }
-        if (v[i].toggled && v[i].turned == o->turn && v[i].router_up != o->w.up) {
-            toggled[n] = true;
-            continue;
-        }
-        if (v[i].rechecked == o->recheck) {
-            open_waiter(t, o);
-        }
-        if (o->checked > v[i].route_adds) {
-            o->checked = v[i].route_adds;
-        }
-    }
-    for (int n = 0; n < OPKG_N; n++) {
-        if ((swept & (1u << n)) != 0 && !t->orec[n].named) {
-            removed(t, n);
-        }
-    }
-    if (resend) {
-        send_wants(t);
-    }
-    for (int n = 0; n < OPKG_N; n++) {
-        if (toggled[n]) {
-            router_switch(t, &t->orec[n]);
-        }
-    }
 }
 
 void firc_tunrun_refresh_inbounds(firc_tunrun_t *t)
@@ -1354,171 +1077,6 @@ void firc_tunrun_refresh_inbounds(firc_tunrun_t *t)
     for (size_t i = 0; i < t->cur.n; i++) {
         refresh_inbounds(t, i);
     }
-}
-
-static bool guard_armed(const orec_t *o)
-{
-    return o->named && (o->route_ok || o->tripped || o->cut || (o->have_seen && o->seen.route));
-}
-
-static void note_flap(orec_t *o, int64_t now)
-{
-    size_t k = 0;
-    for (size_t i = 0; i < o->n_flaps; i++) {
-        if (now - o->flaps[i] < FLAP_WINDOW_MS) {
-            o->flaps[k++] = o->flaps[i];
-        }
-    }
-    if (k == FLAP_MAX) {
-        memmove(o->flaps, o->flaps + 1, (FLAP_MAX - 1) * sizeof o->flaps[0]);
-        k--;
-    }
-    o->flaps[k++] = now;
-    o->n_flaps = k;
-}
-
-static void trip(firc_tunrun_t *t, orec_t *o, int64_t now)
-{
-    o->tripped = true;
-    o->trip_at = now;
-    o->trip_reads = o->have_seen ? o->seen.route_reads : 0;
-    o->route_ok = false;
-    o->other = false;
-    o->clean = false;
-    note_flap(o, now);
-    if (o->n_flaps >= FLAP_MAX && !o->latched) {
-        o->latched = true;
-        firc_log_from(FIRC_LOG_ERROR, o->w.device, LATCH_TEXT, o->w.name);
-    } else if (!o->latched) {
-        firc_log_from(FIRC_LOG_ERROR, o->w.device, TRIP_TEXT, o->w.name);
-    }
-    send_wants(t);
-    if (t->router.trip != NULL) {
-        t->router.trip(o->w.name, t->router.ud);
-    }
-}
-
-static bool guard_one(firc_tunrun_t *t, orec_t *o, const int *oifs, size_t n_oifs, bool read_ok, int64_t now)
-{
-    const firc_tunnel_t *tun = firc_tunnels_by_device(&t->cur, o->w.device);
-    firc_link_info_t li;
-    bool found = false;
-    bool carrier = firc_rtnl_link_by_name(t->r, o->w.device, &li, &found) == FIRC_OK && found && li.carrier;
-    bool live = tun != NULL && tun->enable && carrier && firc_tunsup_ready(t->sup, tun->id);
-    if (live && !o->live) {
-        o->live_since = now;
-    }
-    o->live = live;
-    bool via = false;
-    bool other = false;
-    for (size_t i = 0; read_ok && i < n_oifs; i++) {
-        if (found && oifs[i] == li.ifindex) {
-            via = true;
-        } else {
-            other = true;
-        }
-    }
-    bool sent = false;
-    if (guard_armed(o) && via && !o->tripped) {
-        trip(t, o, now);
-        sent = true;
-    }
-    bool gone = o->have_seen && o->seen.route_reads != o->trip_reads && !o->seen.route;
-    if (o->tripped && !gone && !o->cut && tun != NULL && now - o->trip_at >= GUARD_BOUND_MS) {
-        o->cut = true;
-        firc_log_from(FIRC_LOG_ERROR, o->w.device, "%s", BOUND_TEXT);
-        (void)firc_tunsup_restart(t->sup, tun->id);
-    } else if (gone && o->cut) {
-        o->cut = false;
-        if (o->have_seen && o->seen.state == FIRC_OPKG_READY && o->seen.rechecked == o->recheck) {
-            open_waiter(t, o);
-        }
-    }
-    if (o->tripped) {
-        if (!o->latched && !via && other && live) {
-            if (!o->other) {
-                o->other = true;
-                o->other_since = now;
-            }
-            if (now - o->other_since >= GUARD_OTHER_MS) {
-                o->tripped = false;
-                o->other = false;
-            }
-        } else {
-            o->other = false;
-        }
-    }
-    bool changed = false;
-    if (o->have_seen && o->seen.route && o->seen.route_adds != o->checked && !o->tripped) {
-        if (live && read_ok && !via) {
-            if (!o->clean) {
-                o->clean = true;
-                o->clean_since = now;
-            }
-            if (now - o->clean_since >= GUARD_CLEAN_MS) {
-                o->checked = o->seen.route_adds;
-                o->clean = false;
-                changed = true;
-            }
-        } else {
-            o->clean = false;
-        }
-    } else {
-        o->clean = false;
-    }
-    bool want = route_wanted(t, o, now);
-    if (want != o->route_ok) {
-        o->route_ok = want;
-        changed = true;
-    }
-    return changed && !sent;
-}
-
-static void guard(firc_tunrun_t *t)
-{
-    if (t->stopped || !t->has_router) {
-        return;
-    }
-    int64_t now = t->now();
-    bool any = false;
-    for (int n = 0; n < OPKG_N; n++) {
-        any = any || guard_armed(&t->orec[n]) || (t->orec[n].named && t->orec[n].w.policies);
-    }
-    if (!any) {
-        return;
-    }
-    int oifs[GUARD_OIFS];
-    size_t n_oifs = 0;
-    bool read_ok = false;
-    for (int n = 0; n < OPKG_N; n++) {
-        if (guard_armed(&t->orec[n])) {
-            read_ok = firc_rtnl_main_defaults(t->r, oifs, GUARD_OIFS, &n_oifs) == FIRC_OK;
-            if (n_oifs > GUARD_OIFS) {
-                n_oifs = GUARD_OIFS;
-            }
-            break;
-        }
-    }
-    bool changed = false;
-    for (int n = 0; n < OPKG_N; n++) {
-        if (t->orec[n].named) {
-            changed = guard_one(t, &t->orec[n], oifs, n_oifs, read_ok, now) || changed;
-        }
-    }
-    if (changed) {
-        send_wants(t);
-    }
-}
-
-static void on_guard(firc_loop_t *loop, void *ud)
-{
-    (void)loop;
-    guard(ud);
-}
-
-void firc_tunrun_guard_for_test(firc_tunrun_t *t)
-{
-    guard(t);
 }
 
 static bool copy_lan(firc_tunrun_t *t, const firc_tunrun_lan_t *lan)
@@ -1576,15 +1134,10 @@ firc_tunrun_t *firc_tunrun_new(firc_loop_t *loop, firc_rtnl_t *r, uint32_t start
         return NULL;
     }
     firc_tunsup_set_on_reap(t->sup, on_reap, t);
-    firc_tunsup_set_gate(t->sup, gate, t);
     firc_tunsup_set_on_settle(t->sup, settled, t);
     if (firc_loop_add_timer(loop, WATCH_MS, WATCH_MS, on_watch, t, &t->watch_timer) != FIRC_OK) {
         t->watch_timer = 0;
         FIRC_WARN("tunnels: a tunnel with no working node will not be reported");
-    }
-    if (firc_loop_add_timer(loop, GUARD_MS, GUARD_MS, on_guard, t, &t->guard_timer) != FIRC_OK) {
-        t->guard_timer = 0;
-        FIRC_ERROR("tunnels: the main-default guard cannot run; firc adds no default route for router policies");
     }
     return t;
 }
@@ -1908,99 +1461,10 @@ static void remap_ib(ext_t *x, const firc_tunnel_t *was, const firc_tunnel_t *no
     }
 }
 
-static bool plan_wants(const firc_tunnels_t *want, firc_opkgtun_want_t w[OPKG_N], bool named[OPKG_N])
-{
-    memset(w, 0, OPKG_N * sizeof *w);
-    memset(named, 0, OPKG_N * sizeof *named);
-    for (size_t i = 0; i < want->n; i++) {
-        const firc_tunnel_t *tun = &want->t[i];
-        int n = opkg_n(tun->device);
-        if (n < 0) {
-            continue;
-        }
-        char *desc = firc_opkgtun_description(tun->id, tun->description);
-        if (desc == NULL) {
-            firc_log_from(FIRC_LOG_ERROR, tun->device,
-                          "tunnel %s: its id and description do not fit the router's record; nothing applied",
-                          tun->id);
-            return false;
-        }
-        firc_opkgtun_want_t *x = &w[n];
-        memset(x, 0, sizeof *x);
-        snprintf(x->name, sizeof x->name, "OpkgTun%u", (unsigned)n % OPKG_N);
-        snprintf(x->device, sizeof x->device, "%s", tun->device);
-        x->n = n;
-        snprintf(x->mark, sizeof x->mark, "firc:%s", tun->id);
-        snprintf(x->desc, sizeof x->desc, "%s", desc);
-        x->present = true;
-        x->up = tun->enable;
-        x->policies = tun->router_policies;
-        free(desc);
-        named[n] = true;
-    }
-    return true;
-}
-
-static void record_wants(firc_tunrun_t *t, const firc_opkgtun_want_t w[OPKG_N], const bool named[OPKG_N],
-                         const bool edited[OPKG_N])
-{
-    bool used[OPKG_N] = {false};
-    for (size_t i = 0; i < t->cur.n; i++) {
-        int n = firc_tunnel_index(&t->cur.t[i]);
-        if (n >= 0 && n < OPKG_N) {
-            used[n] = true;
-        }
-    }
-    for (int n = 0; n < OPKG_N; n++) {
-        orec_t *o = &t->orec[n];
-        if (!used[n]) {
-            o->waiting = false;
-        }
-        if (named[n]) {
-            const firc_tunnel_t *tun = firc_tunnels_by_device(&t->cur, w[n].device);
-            if (!o->named || o->w.up != w[n].up) {
-                o->turn++;
-            }
-            o->w = w[n];
-            o->w.recheck = o->recheck;
-            o->w.turn = o->turn;
-            o->named = true;
-            o->removing = false;
-            o->route_ok = o->route_ok && w[n].policies && tun != NULL && tun->enable;
-            if (edited[n]) {
-                o->latched = false;
-                o->n_flaps = 0;
-            }
-            if (!w[n].policies) {
-                o->live = false;
-                o->tripped = false;
-                o->other = false;
-            }
-        } else {
-            if (o->named && o->w.policies) {
-                FIRC_WARN("tunnels: OpkgTun%d was removed; router policies that used it no longer have it", n);
-            }
-            o->removing = o->removing || o->named;
-            o->named = false;
-            o->route_ok = false;
-            o->checked = 0;
-            o->live = false;
-            o->tripped = false;
-            o->cut = false;
-        }
-    }
-    send_wants(t);
-}
-
 firc_err_t firc_tunrun_apply(firc_tunrun_t *t, firc_tunnels_t *want)
 {
     if (t->stopped) {
         return FIRC_ERR_STATE;
-    }
-    firc_opkgtun_want_t planned[OPKG_N];
-    bool named[OPKG_N];
-    if (!plan_wants(want, planned, named)) {
-        return FIRC_ERR_INVAL;
     }
     size_t n = want->n;
     firc_tunnet_uplink_t *up = calloc(n + 1, sizeof *up);
@@ -2019,19 +1483,6 @@ firc_err_t firc_tunrun_apply(firc_tunrun_t *t, firc_tunnels_t *want)
         free(waiting);
         free(ext);
         return FIRC_ERR_NOMEM;
-    }
-    bool edited[OPKG_N];
-    for (int k = 0; k < OPKG_N; k++) {
-        edited[k] = true;
-    }
-    for (size_t i = 0; i < n; i++) {
-        int k = opkg_n(want->t[i].device);
-        const firc_tunnel_t *was = k >= 0 ? firc_tunnels_by_device(&t->cur, want->t[i].device) : NULL;
-        if (k >= 0 && was != NULL && strcmp(was->id, want->t[i].id) == 0 && firc_tunnel_same_argv(was, &want->t[i]) &&
-            strcmp(was->description, want->t[i].description) == 0 &&
-            was->router_policies == want->t[i].router_policies) {
-            edited[k] = false;
-        }
     }
     for (size_t i = 0; i < n; i++) {
         const firc_tunnel_t *nt = &want->t[i];
@@ -2149,7 +1600,6 @@ firc_err_t firc_tunrun_apply(firc_tunrun_t *t, firc_tunnels_t *want)
     want->n = 0;
     sync_tunnels(t);
     free_unheld_fields(t);
-    record_wants(t, planned, named, edited);
     firc_err_t rc = push(t, true);
     firc_tunsubs_sweep(t->subs, &t->cur);
     for (size_t i = 0; i < t->cur.n; i++) {
@@ -2159,126 +1609,22 @@ firc_err_t firc_tunrun_apply(firc_tunrun_t *t, firc_tunnels_t *want)
     return rc;
 }
 
-static void detach_router(firc_tunrun_t *t)
-{
-    if (t->has_router && t->router.fd >= 0) {
-        (void)firc_loop_del_fd(t->loop, t->router.fd);
-    }
-    t->has_router = false;
-}
-
-void firc_tunrun_set_router(firc_tunrun_t *t, const firc_tunrun_router_t *r)
-{
-    detach_router(t);
-    if (r == NULL || t->stopped) {
-        return;
-    }
-    t->router = *r;
-    t->has_router = true;
-    if (r->fd >= 0 && firc_loop_add_fd(t->loop, r->fd, EPOLLIN, on_router, t) != FIRC_OK) {
-        FIRC_ERROR("tunnels: the router's records cannot be watched; opkgtun tunnels will not start");
-        t->router.fd = -1;
-    }
-    send_wants(t);
-}
-
 firc_err_t firc_tunrun_start(firc_tunrun_t *t, firc_tunnels_t *want)
 {
     if (want == NULL) {
         return FIRC_ERR_NOENT;
     }
-    firc_err_t err = firc_tunrun_apply(t, want);
-    if (err == FIRC_OK && t->has_router) {
-        t->router.sweep(t->router.ud);
-    }
-    return err;
+    return firc_tunrun_apply(t, want);
 }
 
 void firc_tunrun_link(firc_tunrun_t *t, const char *device, bool up)
 {
+    (void)device;
+    (void)up;
     if (t == NULL || t->stopped) {
         return;
     }
     dfb_sync(t, true);
-    if (!t->has_router) {
-        return;
-    }
-    bool any = false;
-    for (int n = 0; n < OPKG_N; n++) {
-        orec_t *o = &t->orec[n];
-        if (!o->named || !o->have_seen || o->seen.removing || o->seen.state == FIRC_OPKG_FOREIGN ||
-            (device != NULL && (opkg_n(device) != n || o->w.up == up))) {
-            continue;
-        }
-        o->w.recheck = ++o->recheck;
-        any = true;
-    }
-    if (any) {
-        send_wants(t);
-    }
-}
-
-static bool router_pending(const orec_t *o)
-{
-    return !o->have_seen || o->seen.removing || o->seen.rechecked != o->recheck ||
-           o->seen.state == FIRC_OPKG_PENDING;
-}
-
-static void router_status(const firc_tunrun_t *t, const firc_tunnel_t *tun, firc_tun_state_t *st)
-{
-    int n = firc_tunnel_index(tun);
-    if (!t->has_router || n < 0 || n >= OPKG_N || st->status != FIRC_TUN_ST_STARTING || st->why[0] == 0) {
-        return;
-    }
-    const orec_t *o = &t->orec[n];
-    if (o->cut && firc_tundev_is_opkg(tun->device)) {
-        st->status = FIRC_TUN_ST_ROUTER;
-        snprintf(st->why, sizeof st->why, "%s", BOUND_TEXT);
-        return;
-    }
-    if (o->removing) {
-        if (o->have_seen && o->seen.removing && o->seen.state == FIRC_OPKG_FAILED && o->seen.error[0] != 0) {
-            snprintf(st->why, sizeof st->why, "waiting for OpkgTun%d to be removed: %.100s", n, o->seen.error);
-        } else {
-            snprintf(st->why, sizeof st->why, "waiting for OpkgTun%d to be removed", n);
-        }
-        return;
-    }
-    if (!firc_tundev_is_opkg(tun->device)) {
-        return;
-    }
-    st->status = FIRC_TUN_ST_ROUTER;
-    if (!router_pending(o) && o->seen.error[0] != 0) {
-        snprintf(st->why, sizeof st->why, "%s", o->seen.error);
-    }
-}
-
-bool firc_tunrun_router_of(const firc_tunrun_t *t, const char *id, firc_opkgtun_seen_t *out)
-{
-    ssize_t i = id != NULL ? find(&t->cur, id) : -1;
-    int n = i >= 0 ? opkg_n(t->cur.t[i].device) : -1;
-    if (n < 0) {
-        return false;
-    }
-    const orec_t *o = &t->orec[n];
-    memset(out, 0, sizeof *out);
-    if (o->have_seen && !o->seen.removing) {
-        *out = o->seen;
-    } else {
-        out->state = FIRC_OPKG_PENDING;
-    }
-    if (o->latched || o->tripped) {
-        out->policies = FIRC_OPKG_POL_FAILED;
-        if (o->latched) {
-            snprintf(out->pol_error, sizeof out->pol_error, LATCH_TEXT, o->w.name);
-        } else if (o->cut) {
-            snprintf(out->pol_error, sizeof out->pol_error, "%s", BOUND_TEXT);
-        } else {
-            snprintf(out->pol_error, sizeof out->pol_error, TRIP_TEXT, o->w.name);
-        }
-    }
-    snprintf(out->name, sizeof out->name, "OpkgTun%u", (unsigned)n % OPKG_N);
-    return true;
 }
 
 void firc_tunrun_set_subs(firc_tunrun_t *t, firc_tunsubs_t *subs)
@@ -2350,7 +1696,6 @@ size_t firc_tunrun_states(const firc_tunrun_t *t, firc_tun_state_t *out, size_t 
                 if (strcmp(run[k].id, tun->id) == 0) {
                     *st = run[k];
                     st->tcp_port = port;
-                    router_status(t, tun, st);
                     break;
                 }
             }
@@ -2394,9 +1739,7 @@ bool firc_tunrun_device_starting(const firc_tunrun_t *t, const char *device, int
         if (strcmp(st[i].device, device) != 0) {
             continue;
         }
-        int k = opkg_n(device);
-        bool pending = st[i].status == FIRC_TUN_ST_ROUTER && k >= 0 && router_pending(&t->orec[k]);
-        if (st[i].status != FIRC_TUN_ST_STARTING && st[i].status != FIRC_TUN_ST_WAITING && !pending) {
+        if (st[i].status != FIRC_TUN_ST_STARTING && st[i].status != FIRC_TUN_ST_WAITING) {
             return false;
         }
         *since_ms = st[i].since_ms;
@@ -2578,14 +1921,7 @@ void firc_tunrun_refresh_uplinks(firc_tunrun_t *t, const char *ifname)
 
 static bool own_device(const firc_tunrun_t *t, const char *iface)
 {
-    if (iface == NULL) {
-        return false;
-    }
-    if (firc_tunnels_by_device(&t->cur, iface) != NULL) {
-        return true;
-    }
-    int n = opkg_n(iface);
-    return n >= 0 && (t->orec[n].removing || t->orec[n].gone);
+    return iface != NULL && firc_tunnels_by_device(&t->cur, iface) != NULL;
 }
 
 void firc_tunrun_net_event(firc_tunrun_t *t, const char *iface)
@@ -2602,14 +1938,9 @@ void firc_tunrun_stop(firc_tunrun_t *t, int grace_ms)
         return;
     }
     t->stopping = true;
-    detach_router(t);
     if (t->watch_timer != 0) {
         (void)firc_loop_del_timer(t->loop, t->watch_timer);
         t->watch_timer = 0;
-    }
-    if (t->guard_timer != 0) {
-        (void)firc_loop_del_timer(t->loop, t->guard_timer);
-        t->guard_timer = 0;
     }
     firc_tunsup_stop(t->sup, grace_ms);
     while (t->n_drains > 0) {

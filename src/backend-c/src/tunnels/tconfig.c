@@ -731,7 +731,7 @@ static firc_err_t parse_tunnel(ctx_t *c, node_t *m, size_t ti, firc_tunnel_t *t)
             have_id = true;
         } else if (strcmp(key, "device") == 0) {
             if (!copy_str(v, t->device, sizeof t->device)) {
-                return fail(c, "must start with tunvless or opkgtun", "tunnels[%zu].device", ti);
+                return fail(c, "must start with tunvless", "tunnels[%zu].device", ti);
             }
         } else if (strcmp(key, "description") == 0) {
             if (!copy_str(v, t->description, sizeof t->description) || firc_text_has_control(t->description)) {
@@ -740,10 +740,6 @@ static firc_err_t parse_tunnel(ctx_t *c, node_t *m, size_t ti, firc_tunnel_t *t)
         } else if (strcmp(key, "enable") == 0) {
             if (!parse_bool(v, &t->enable)) {
                 return fail(c, "must be true or false", "tunnels[%zu].enable", ti);
-            }
-        } else if (strcmp(key, "routerPolicies") == 0) {
-            if (!parse_bool(v, &t->router_policies)) {
-                return fail(c, "must be true or false", "tunnels[%zu].routerPolicies", ti);
             }
         } else if (strcmp(key, "uplink") == 0) {
             r = parse_uplink(c, v, ti, t);
@@ -815,13 +811,10 @@ static const char *device_problem(const char *d)
     if (firc_tundev_name_index(d) >= 0 && firc_is_interface_name(d)) {
         return NULL;
     }
-    if (firc_tundev_is_opkg(d)) {
-        return "opkgtun<N> needs N 0..16, the router's limit for OpkgTun";
-    }
     if (strncmp(d, "tunvless", 8) == 0) {
         return "tunvless<N> needs N 0..99";
     }
-    return "must start with tunvless or opkgtun";
+    return "must start with tunvless";
 }
 
 static const firc_tunnel_t *find_id(const firc_tunnels_t *ts, const char *id)
@@ -924,12 +917,6 @@ static firc_err_t validate(ctx_t *c, const firc_tunnels_t *ts)
         const char *why = device_problem(t->device);
         if (why != NULL) {
             return fail(c, why, "tunnels[%zu].device", i);
-        }
-        if (t->router_policies && !firc_tundev_is_opkg(t->device)) {
-            return fail(c, "routerPolicies needs an opkgtun<N> device", "tunnels[%zu].routerPolicies", i);
-        }
-        if (t->desync && firc_tundev_is_opkg(t->device)) {
-            return fail(c, "a desync tunnel needs a tunvless<N> device", "tunnels[%zu].device", i);
         }
         for (size_t j = 0; j < i; j++) {
             if (firc_tunnel_index(&ts->t[j]) == firc_tunnel_index(t)) {
@@ -1261,9 +1248,6 @@ static void emit_tunnel(em_t *e, const firc_tunnel_t *t)
         kv(e, "description", t->description, true);
     }
     kv(e, "enable", t->enable ? "true" : "false", false);
-    if (t->router_policies) {
-        kv(e, "routerPolicies", "true", false);
-    }
     if (t->uplink == FIRC_UPLINK_AUTO) {
         snprintf(b, sizeof b, "auto");
     } else {

@@ -235,7 +235,7 @@ static bool fx_up_as(fx_t *f, const char *version, const char *target) {
     return f->u != NULL && firc_update_start(f->u) == FIRC_OK;
 }
 
-static bool fx_up(fx_t *f) { return fx_up_as(f, "0.1.3", "mipsel-3.4_kn"); }
+static bool fx_up(fx_t *f) { return fx_up_as(f, "0.1.3", "amd64"); }
 
 static void fx_down(fx_t *f) {
     firc_update_free(f->u);
@@ -314,7 +314,7 @@ static bool check_once(fx_t *f) {
 
 static bool newer_for(const char *version, bool *newer) {
     static fx_t f;
-    bool ok = fx_up_as(&f, version, "mipsel-3.4_kn") && check_once(&f);
+    bool ok = fx_up_as(&f, version, "amd64") && check_once(&f);
     firc_update_view_t v;
     firc_update_view(f.u, &v);
     *newer = v.newer;
@@ -400,13 +400,13 @@ TEST why_this_build_cannot_install(void) {
     const char *r = reason_for("0.2.1~git20261012.ad18642", "");
     ASSERT(r != NULL);
     ASSERT_STR_EQ("no-target", r);
-    r = reason_for("unattached", "mipsel-3.4_kn");
+    r = reason_for("unattached", "amd64");
     ASSERT(r != NULL);
     ASSERT_STR_EQ("unknown-version", r);
-    r = reason_for("0.2.1~git20261012.ad18642", "mipsel-3.4_kn");
+    r = reason_for("0.2.1~git20261012.ad18642", "amd64");
     ASSERT(r != NULL);
     ASSERT_STR_EQ("dev-build", r);
-    ASSERT(reason_for("0.1.3", "mipsel-3.4_kn") == NULL);
+    ASSERT(reason_for("0.1.3", "amd64") == NULL);
     PASS();
 }
 
@@ -576,7 +576,7 @@ TEST an_unreachable_github_says_why_in_libcurls_words(void) {
     char closed[64];
     snprintf(closed, sizeof closed, "http://127.0.0.1:%u/repos/hoaxisr/firc/releases/latest", (unsigned)free_port());
     firc_update_deps_t d = {
-        .loop = f.loop, .api_url = closed, .version = "0.1.3", .target = "mipsel-3.4_kn",
+        .loop = f.loop, .api_url = closed, .version = "0.1.3", .target = "amd64",
         .revision = 1, .url_ok = loopback_ok, .checked = on_checked, .ud = &f,
     };
     f.u = firc_update_new(&d);
@@ -644,10 +644,10 @@ static bool build_big(void) {
 }
 
 #define PAYLOAD_LEN 1000000
-#define IPK_NAME "firc_0.3.0-1_entware_mipsel-3.4_kn.ipk"
+#define PKG_NAME "firc_0.3.0-1_amd64.deb"
 #define PAYLOAD_SHA "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
 #define INTERRUPTED                                                                                                    \
-    "the last install did not finish: its installer is gone and left no result; see the system log and opkg status firc"
+    "the last install did not finish: its installer is gone and left no result; see the system log and dpkg -s firc"
 #define FAKE "tests/unit/fixtures/fake_opkg.sh"
 #define FAKE_BIN "tests/unit/fixtures/bin"
 
@@ -873,23 +873,23 @@ static void build_release_json(char *buf, size_t cap, bool digest) {
              "{\"tag_name\":\"0.3.0\",\"published_at\":\"2026-10-13T08:00:00Z\",\"body\":\"- notes\","
              "\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"%s\",\"state\":\"uploaded\","
              "\"size\":%d,%s\"browser_download_url\":\"%s0.3.0/%s\"}]}",
-             IPK_NAME, PAYLOAD_LEN, digest ? "\"digest\":\"sha256:" PAYLOAD_SHA "\"," : "", g_dl_prefix, IPK_NAME);
+             PKG_NAME, PAYLOAD_LEN, digest ? "\"digest\":\"sha256:" PAYLOAD_SHA "\"," : "", g_dl_prefix, PKG_NAME);
 }
 
 struct ienv {
     char base[64];
     char dir[96];
     char part[256];
-    char ipk[256];
+    char pkg[256];
     char marker[128];
     char result[128];
     char result_part[128];
     char log[96];
     char hold[96];
     char file[96];
-    char old_ipk[256];
+    char old_pkg[256];
     char old_part[256];
-    char opkg[PATH_MAX];
+    char installer[PATH_MAX];
     char fake_bin[PATH_MAX];
 };
 
@@ -930,19 +930,19 @@ static bool env_up(ienv_t *e) {
     if (tmpdirs_make(e->base) == NULL) { return false; }
     g_env = e;
     snprintf(e->dir, sizeof e->dir, "%s/update", e->base);
-    snprintf(e->part, sizeof e->part, "%s/%s.part", e->dir, IPK_NAME);
-    snprintf(e->ipk, sizeof e->ipk, "%s/%s", e->dir, IPK_NAME);
+    snprintf(e->part, sizeof e->part, "%s/%s.part", e->dir, PKG_NAME);
+    snprintf(e->pkg, sizeof e->pkg, "%s/%s", e->dir, PKG_NAME);
     snprintf(e->marker, sizeof e->marker, "%s/installing", e->dir);
     snprintf(e->result, sizeof e->result, "%s/result", e->dir);
     snprintf(e->result_part, sizeof e->result_part, "%s/result.part", e->dir);
     snprintf(e->log, sizeof e->log, "%s/log", e->base);
     snprintf(e->hold, sizeof e->hold, "%s/hold", e->base);
     snprintf(e->file, sizeof e->file, "%s/file", e->base);
-    snprintf(e->old_ipk, sizeof e->old_ipk, "%s/firc_0.2.9-1_entware_mipsel-3.4_kn.ipk", e->dir);
-    snprintf(e->old_part, sizeof e->old_part, "%s/firc_0.2.9-1_entware_mipsel-3.4_kn.ipk.part", e->dir);
+    snprintf(e->old_pkg, sizeof e->old_pkg, "%s/firc_0.2.9-1_amd64.deb", e->dir);
+    snprintf(e->old_part, sizeof e->old_part, "%s/firc_0.2.9-1_amd64.deb.part", e->dir);
     char cwd[PATH_MAX - sizeof(FAKE) - 1];
     if (getcwd(cwd, sizeof cwd) == NULL) { return false; }
-    snprintf(e->opkg, sizeof e->opkg, "%s/%s", cwd, FAKE);
+    snprintf(e->installer, sizeof e->installer, "%s/%s", cwd, FAKE);
     snprintf(e->fake_bin, sizeof e->fake_bin, "%s/%s", cwd, FAKE_BIN);
     char path[sizeof e->fake_bin + sizeof g_path + 2];
     snprintf(path, sizeof path, "%s:%s", e->fake_bin, g_path);
@@ -969,7 +969,7 @@ static void env_down(ienv_t *e) {
 }
 
 typedef struct {
-    const char *version, *target, *opkg, *dir;
+    const char *version, *target, *installer, *dir;
     int64_t grace;
     uint64_t (*free_bytes)(const char *dir);
     void (*verified)(void *ud);
@@ -985,9 +985,9 @@ static bool fx_install_up(fx_t *f, const ienv_t *e, const iopts_t *o) {
         .api_url = g_api,
         .download_prefix = g_dl_prefix,
         .version = o->version != NULL ? o->version : "0.1.3",
-        .target = o->target != NULL ? o->target : "mipsel-3.4_kn",
+        .target = o->target != NULL ? o->target : "amd64",
         .sh = "/bin/sh",
-        .opkg = o->opkg != NULL ? o->opkg : e->opkg,
+        .installer = o->installer != NULL ? o->installer : e->installer,
         .revision = 1,
         .url_ok = loopback_ok,
         .checked = on_checked,
@@ -1118,7 +1118,7 @@ static void kill_session(pid_t sid) {
     closedir(d);
 }
 
-/* Catches a package handed to opkg without its download and check, a wrong path or size given to opkg, or a .part left. */
+/* Catches a package handed to dpkg without its download and check, a wrong path or size given to dpkg, or a .part left. */
 TEST an_install_downloads_verifies_and_hands_off(void) {
     static ienv_t e;
     static fx_t f;
@@ -1136,29 +1136,29 @@ TEST an_install_downloads_verifies_and_hands_off(void) {
     bool installing = r == FIRC_UPDATE_OK && run_until_view(&f, state_is, &ST_INSTALLING, 10000);
     bool marker = exists(e.marker);
     struct stat st;
-    int ipk_mode = stat(e.ipk, &st) == 0 ? (int)(st.st_mode & 0777) : -1;
+    int pkg_mode = stat(e.pkg, &st) == 0 ? (int)(st.st_mode & 0777) : -1;
     write_text(e.hold, "");
     bool idle = installing && run_until_view(&f, idle_with_result, NULL, 10000);
     firc_update_view(f.u, &v);
     const char *log = log_capture_end();
     ASSERT_EQ(FIRC_UPDATE_OK, r);
     ASSERT_STR_EQ("0.3.0", ans.tag);
-    ASSERT_STR_EQ(IPK_NAME, ans.asset);
+    ASSERT_STR_EQ(PKG_NAME, ans.asset);
     ASSERT_EQ(PAYLOAD_LEN, ans.size);
     ASSERT_STR_EQ("downloading", firc_update_state_name(first));
     ASSERT(installing);
     ASSERT(marker);
-    ASSERT_EQ(0600, ipk_mode);
+    ASSERT_EQ(0600, pkg_mode);
     ASSERT(idle);
-    const char *d = strstr(log, "update: downloading " IPK_NAME);
-    const char *ver = d != NULL ? strstr(d, "update: verifying " IPK_NAME) : NULL;
-    const char *ins = ver != NULL ? strstr(ver, "update: installing " IPK_NAME) : NULL;
+    const char *d = strstr(log, "update: downloading " PKG_NAME);
+    const char *ver = d != NULL ? strstr(d, "update: verifying " PKG_NAME) : NULL;
+    const char *ins = ver != NULL ? strstr(ver, "update: installing " PKG_NAME) : NULL;
     ASSERT(ins != NULL);
     ASSERT_STR_EQ("0.3.0", v.result.version);
-    ASSERT_EQ(0, v.result.opkg_exit);
+    ASSERT_EQ(0, v.result.install_exit);
     char text[512], want[512];
     ASSERT(read_text(e.log, text, sizeof text));
-    snprintf(want, sizeof want, "install %s 1000000\n", e.ipk);
+    snprintf(want, sizeof want, "-i %s 1000000\n", e.pkg);
     ASSERT_STR_EQ(want, text);
     ASSERT_FALSE(exists(e.part));
     pthread_mutex_lock(&g_dl.mu);
@@ -1168,7 +1168,7 @@ TEST an_install_downloads_verifies_and_hands_off(void) {
     PASS();
 }
 
-/* Catches a truncated package reaching opkg. */
+/* Catches a truncated package reaching dpkg. */
 TEST a_download_one_byte_short_is_refused_and_removed(void) {
     static ienv_t e;
     static fx_t f;
@@ -1176,7 +1176,7 @@ TEST a_download_one_byte_short_is_refused_and_removed(void) {
     ASSERT(fx_install_up(&f, &e, &(iopts_t){0}));
     ASSERT(checked_as(&f, M_INSTALL));
     ASSERT_EQ(0, mkdir(e.dir, 0700));
-    write_text(e.old_ipk, "old");
+    write_text(e.old_pkg, "old");
     write_text(e.old_part, "old");
     write_text(e.result, "0.2.9 0 1791830000\n");
     char error[256];
@@ -1185,12 +1185,12 @@ TEST a_download_one_byte_short_is_refused_and_removed(void) {
     firc_update_view_t v;
     firc_update_view(f.u, &v);
     ASSERT_FALSE(v.has_result);
-    ASSERT_FALSE(exists(e.old_ipk));
+    ASSERT_FALSE(exists(e.old_pkg));
     ASSERT_FALSE(exists(e.old_part));
     ASSERT_FALSE(exists(e.result));
     ASSERT_FALSE(exists(e.log));
     ASSERT_FALSE(exists(e.part));
-    ASSERT_FALSE(exists(e.ipk));
+    ASSERT_FALSE(exists(e.pkg));
     ASSERT_FALSE(exists(e.marker));
     PASS();
 }
@@ -1207,7 +1207,7 @@ TEST a_download_with_one_byte_changed_is_refused(void) {
     ASSERT_STR_EQ("checksum: the download does not match the release's digest", error);
     ASSERT_FALSE(exists(e.log));
     ASSERT_FALSE(exists(e.part));
-    ASSERT_FALSE(exists(e.ipk));
+    ASSERT_FALSE(exists(e.pkg));
     ASSERT_FALSE(exists(e.marker));
     PASS();
 }
@@ -1252,7 +1252,7 @@ TEST a_download_longer_than_the_release_stops_at_its_size(void) {
     ASSERT_STR_EQ("1000000", tail);
     ASSERT_FALSE(exists(e.log));
     ASSERT_FALSE(exists(e.part));
-    ASSERT_FALSE(exists(e.ipk));
+    ASSERT_FALSE(exists(e.pkg));
     ASSERT_FALSE(exists(e.marker));
     PASS();
 }
@@ -1411,7 +1411,7 @@ TEST the_install_refusals_in_order(void) {
     fx_down(&f);
 
     ASSERT_EQ(0, setenv("FAKE_OPKG_HOLD", e.hold, 1));
-    ASSERT_EQ(FIRC_OK, firc_update_handoff(e.dir, "/bin/sh", e.opkg, e.ipk, "0.3.0", (int64_t)time(NULL)));
+    ASSERT_EQ(FIRC_OK, firc_update_handoff(e.dir, "/bin/sh", e.installer, e.pkg, "0.3.0", (int64_t)time(NULL)));
     int64_t end = mono_ms() + 5000;
     while (firc_update_marker_read(e.dir, NULL, 0, NULL) != FIRC_UPDATE_MARKER_ALIVE && mono_ms() < end) {
         sleep_ms(5);
@@ -1450,8 +1450,8 @@ TEST the_settle_rule(void) {
     PASS();
 }
 
-/* Catches the daemon opkg refused answering 409 to every install and restart until someone restarts it over ssh. */
-TEST opkg_refusing_leaves_the_daemon_idle_with_the_exit(void) {
+/* Catches the daemon dpkg refused answering 409 to every install and restart until someone restarts it over ssh. */
+TEST dpkg_refusing_leaves_the_daemon_idle_with_the_exit(void) {
     static ienv_t e;
     static fx_t f;
     ASSERT(env_up(&e));
@@ -1465,7 +1465,7 @@ TEST opkg_refusing_leaves_the_daemon_idle_with_the_exit(void) {
     firc_update_view_t v;
     firc_update_view(f.u, &v);
     ASSERT_STR_EQ("0.3.0", v.result.version);
-    ASSERT_EQ(255, v.result.opkg_exit);
+    ASSERT_EQ(255, v.result.install_exit);
     ASSERT_FALSE(firc_update_installing(f.u));
     char error[256];
     ASSERT(failed_install(&f, DL_SHORT, error, sizeof error));
@@ -1474,19 +1474,19 @@ TEST opkg_refusing_leaves_the_daemon_idle_with_the_exit(void) {
     ASSERT_STR_EQ("idle", firc_update_state_name(v.state));
     char text[1024], want[1024];
     ASSERT(read_text(e.log, text, sizeof text));
-    snprintf(want, sizeof want, "install %s 1000000\n", e.ipk);
+    snprintf(want, sizeof want, "-i %s 1000000\n", e.pkg);
     ASSERT_STR_EQ(want, text);
     PASS();
 }
 
-/* Catches a shell failure ahead of opkg leaving the lock held. */
-TEST a_missing_opkg_frees_the_lock_with_127(void) {
+/* Catches a shell failure ahead of dpkg leaving the lock held. */
+TEST a_missing_dpkg_frees_the_lock_with_127(void) {
     static ienv_t e;
     static fx_t f;
     ASSERT(env_up(&e));
     char missing[160];
-    snprintf(missing, sizeof missing, "%s/no-opkg", e.base);
-    ASSERT(fx_install_up(&f, &e, &(iopts_t){.opkg = missing}));
+    snprintf(missing, sizeof missing, "%s/no-dpkg", e.base);
+    ASSERT(fx_install_up(&f, &e, &(iopts_t){.installer = missing}));
     ASSERT(checked_as(&f, M_INSTALL));
     dl_set(DL_FULL);
     firc_update_install_ans_t ans;
@@ -1495,7 +1495,7 @@ TEST a_missing_opkg_frees_the_lock_with_127(void) {
     firc_update_view_t v;
     firc_update_view(f.u, &v);
     ASSERT_STR_EQ("0.3.0", v.result.version);
-    ASSERT_EQ(127, v.result.opkg_exit);
+    ASSERT_EQ(127, v.result.install_exit);
     ASSERT_FALSE(firc_update_installing(f.u));
     PASS();
 }
@@ -1650,7 +1650,7 @@ static void *stopper(void *ud) {
     return NULL;
 }
 
-/* Catches a stop between the last byte and the hand-off still running opkg on a daemon the operator stopped. */
+/* Catches a stop between the last byte and the hand-off still running dpkg on a daemon the operator stopped. */
 TEST a_stop_after_the_download_never_hands_off(void) {
     static ienv_t e;
     static fx_t f;
@@ -1671,7 +1671,7 @@ TEST a_stop_after_the_download_never_hands_off(void) {
     ASSERT_EQ(2, stage);
     ASSERT_FALSE(exists(e.marker));
     ASSERT_FALSE(exists(e.log));
-    ASSERT_FALSE(exists(e.ipk));
+    ASSERT_FALSE(exists(e.pkg));
     ASSERT_FALSE(exists(e.part));
     PASS();
 }
@@ -1715,7 +1715,7 @@ TEST a_cancel_after_the_download_never_hands_off(void) {
     ASSERT_STR_EQ("the download was stopped", v.error);
     ASSERT_FALSE(exists(e.marker));
     ASSERT_FALSE(exists(e.log));
-    ASSERT_FALSE(exists(e.ipk));
+    ASSERT_FALSE(exists(e.pkg));
     ASSERT_FALSE(exists(e.part));
     PASS();
 }
@@ -1750,8 +1750,8 @@ TEST a_failed_allocation_at_the_end_still_frees_the_lock(void) {
     PASS();
 }
 
-/* Catches a wall clock stepped back during opkg turning a refusal into an interrupted install. */
-TEST a_clock_stepped_back_still_reads_opkgs_exit(void) {
+/* Catches a wall clock stepped back during dpkg turning a refusal into an interrupted install. */
+TEST a_clock_stepped_back_still_reads_the_installers_exit(void) {
     static ienv_t e;
     static fx_t f;
     ASSERT(env_up(&e));
@@ -1765,7 +1765,7 @@ TEST a_clock_stepped_back_still_reads_opkgs_exit(void) {
     ASSERT(run_until_view(&f, idle_with_result, NULL, 5000));
     firc_update_view_t v;
     firc_update_view(f.u, &v);
-    ASSERT_EQ(255, v.result.opkg_exit);
+    ASSERT_EQ(255, v.result.install_exit);
     ASSERT_EQ(1000000000, v.result.finished_at);
     ASSERT(v.error == NULL);
     PASS();
@@ -1837,8 +1837,8 @@ SUITE(update) {
     RUN_TEST(the_space_rule_is_three_sizes_and_eight_mib);
     RUN_TEST(the_install_refusals_in_order);
     RUN_TEST(the_settle_rule);
-    RUN_TEST(opkg_refusing_leaves_the_daemon_idle_with_the_exit);
-    RUN_TEST(a_missing_opkg_frees_the_lock_with_127);
+    RUN_TEST(dpkg_refusing_leaves_the_daemon_idle_with_the_exit);
+    RUN_TEST(a_missing_dpkg_frees_the_lock_with_127);
     RUN_TEST(a_dead_shell_frees_the_lock_after_the_grace);
     RUN_TEST(the_grace_holds_installing_while_the_shell_appends);
     RUN_TEST(a_marker_gone_without_a_result_is_failed);
@@ -1847,7 +1847,7 @@ SUITE(update) {
     RUN_TEST(a_stop_after_the_download_never_hands_off);
     RUN_TEST(a_cancel_after_the_download_never_hands_off);
     RUN_TEST(a_failed_allocation_at_the_end_still_frees_the_lock);
-    RUN_TEST(a_clock_stepped_back_still_reads_opkgs_exit);
+    RUN_TEST(a_clock_stepped_back_still_reads_the_installers_exit);
     RUN_TEST(a_check_is_refused_while_installing);
 }
 

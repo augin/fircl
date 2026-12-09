@@ -373,43 +373,20 @@ export function restartingDevices(before: Tunnel[], after: Tunnel[]): string[] {
   return out;
 }
 
-const DEVICE_NAME = /^(tunvless([0-9]|[1-9][0-9])|opkgtun([0-9]|1[0-6]))$/;
+const DEVICE_NAME = /^(tunvless([0-9]|[1-9][0-9]))$/;
 
 export function deviceProblem(
   device: string,
   tunnels: Tunnel[],
   selfId: string,
   t: T = (key) => key,
-  ifaces: readonly { id: string }[] = [],
 ): string | null {
-  if (!DEVICE_NAME.test(device))
-    return t("Device must be tunvless0 to tunvless99 or opkgtun0 to opkgtun16");
+  if (!DEVICE_NAME.test(device)) return t("Device must be tunvless0 to tunvless99");
   const num = splitDevice(device).num;
   if (tunnels.some((tn) => tn.id !== selfId && splitDevice(tn.device).num === num)) {
     return t("Another tunnel uses this device");
   }
-  if (device.startsWith("opkgtun") && ifaces.some((i) => i.id === device)) {
-    return t("The router already has this interface");
-  }
   return null;
-}
-
-export function routerWrite(saved: Tunnel | undefined, draft: Tunnel): string | null {
-  if (!draft.device.startsWith("opkgtun")) return null;
-  if (saved && saved.device === draft.device && saved.description === draft.description) {
-    return null;
-  }
-  return `OpkgTun${splitDevice(draft.device).num}`;
-}
-
-export function routerName(device: string): string | null {
-  return device.startsWith("opkgtun") ? `OpkgTun${splitDevice(device).num}` : null;
-}
-
-export function policiesLeaving(saved: Tunnel | undefined, draft: Tunnel | null): string | null {
-  if (!saved?.routerPolicies) return null;
-  if (draft && draft.routerPolicies && draft.device === saved.device) return null;
-  return routerName(saved.device);
 }
 
 export const DESCRIPTION_MAX_BYTES = 63 as const;

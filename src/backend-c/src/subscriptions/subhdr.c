@@ -69,7 +69,7 @@ void firc_subhdr_defaults(const char *hwid, const char *release, const char *mod
     out->n = 0;
     put_default(out, "User-Agent", "firc/" FIRC_VERSION);
     put_default(out, "X-HWID", hwid);
-    put_default(out, "X-Device-OS", "KeeneticOS");
+    put_default(out, "X-Device-OS", "Linux");
     put_default(out, "X-Ver-OS", release);
     put_default(out, "X-Device-Model", model);
 }

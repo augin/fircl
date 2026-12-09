@@ -27,7 +27,7 @@
 #define GRACE_MS 10000
 #define SPACE_SLACK ((uint64_t)8 * 1024 * 1024)
 #define INTERRUPTED                                                                                                    \
-    "the last install did not finish: its installer is gone and left no result; see the system log and opkg status firc"
+    "the last install did not finish: its installer is gone and left no result; see the system log and dpkg -s firc"
 
 typedef enum { JOB_CHECK, JOB_INSTALL } job_kind_t;
 
@@ -58,7 +58,7 @@ struct step {
 
 struct firc_update {
     firc_loop_t *loop;
-    char *dir, *api_url, *download_prefix, *version, *target, *sh, *opkg;
+    char *dir, *api_url, *download_prefix, *version, *target, *sh, *installer;
     firc_sub_fetch_url_fn url_ok;
     void (*checked)(void *ud, const firc_update_outcome_t *o);
     void *ud;
@@ -450,7 +450,7 @@ static void clean_dir(const char *dir) {
         int fd = dirfd(d);
         struct dirent *de;
         while ((de = readdir(d)) != NULL) {
-            if (ends_with(de->d_name, ".part") || ends_with(de->d_name, ".ipk")) { (void)unlinkat(fd, de->d_name, 0); }
+            if (ends_with(de->d_name, ".part") || ends_with(de->d_name, ".deb")) { (void)unlinkat(fd, de->d_name, 0); }
         }
         closedir(d);
     }
@@ -545,14 +545,14 @@ static step_t *last_step(result_t *j) {
 }
 
 static void run_install(firc_update_t *u, result_t *j) {
-    char part[PATH_MAX], ipk[PATH_MAX], msg[CURL_ERROR_SIZE + 64] = "";
-    if (!path_in(part, sizeof(part), u->dir, j->name, ".part") || !path_in(ipk, sizeof(ipk), u->dir, j->name, "")) {
+    char part[PATH_MAX], pkg[PATH_MAX], msg[CURL_ERROR_SIZE + 64] = "";
+    if (!path_in(part, sizeof(part), u->dir, j->name, ".part") || !path_in(pkg, sizeof(pkg), u->dir, j->name, "")) {
         post_step(u, j, last_step(j), FIRC_UPDATE_FAILED, 0, "the update directory's path is too long");
         return;
     }
     clean_dir(u->dir);
     bool ok = download(u, j, part, msg, sizeof(msg));
-    if (ok && rename(part, ipk) != 0) {
+    if (ok && rename(part, pkg) != 0) {
         snprintf(msg, sizeof(msg), "the download could not be saved: %s", strerror(errno));
         ok = false;
     }
@@ -563,7 +563,7 @@ static void run_install(firc_update_t *u, result_t *j) {
     }
     if (ok) {
         int64_t epoch = (int64_t)time(NULL);
-        firc_err_t err = firc_update_handoff(u->dir, u->sh, u->opkg, ipk, j->tag, epoch);
+        firc_err_t err = firc_update_handoff(u->dir, u->sh, u->installer, pkg, j->tag, epoch);
         if (err == FIRC_OK) {
             post_step(u, j, last_step(j), FIRC_UPDATE_INSTALLING, epoch, NULL);
             return;
@@ -571,7 +571,7 @@ static void run_install(firc_update_t *u, result_t *j) {
         snprintf(msg, sizeof(msg), "the installer could not start: %s", firc_err_str(err));
     }
     (void)unlink(part);
-    (void)unlink(ipk);
+    (void)unlink(pkg);
     post_step(u, j, last_step(j), FIRC_UPDATE_FAILED, 0, msg);
 }
 
@@ -610,7 +610,7 @@ static void free_strings(firc_update_t *u) {
     free(u->version);
     free(u->target);
     free(u->sh);
-    free(u->opkg);
+    free(u->installer);
 }
 
 firc_update_t *firc_update_new(const firc_update_deps_t *d) {
@@ -623,7 +623,7 @@ firc_update_t *firc_update_new(const firc_update_deps_t *d) {
     u->version = dup_or_empty(d->version, &ok);
     u->target = dup_or_empty(d->target, &ok);
     u->sh = dup_or_empty(d->sh, &ok);
-    u->opkg = dup_or_empty(d->opkg, &ok);
+    u->installer = dup_or_empty(d->installer, &ok);
     u->cancel = firc_cancel_new();
     if (!ok || u->cancel == NULL) {
         free_strings(u);

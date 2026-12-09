@@ -17,10 +17,10 @@
 #define FIRC_STR(x) FIRC_STR_(x)
 #define FIRC_REVISION_STR FIRC_STR(FIRC_REVISION)
 
-#ifdef FIRC_ENTWARE_KN
-#define FIRC_FLAVOUR "entware_kn"
+#ifdef FIRC_FLAVOUR_OVERRIDE
+#define FIRC_FLAVOUR FIRC_FLAVOUR_OVERRIDE
 #else
-#define FIRC_FLAVOUR "host"
+#define FIRC_FLAVOUR "debian"
 #endif
 
 #define FIRC_VERSION_LINE \

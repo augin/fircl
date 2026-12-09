@@ -33,7 +33,7 @@
   import { RULE_TYPES, ruleTakesPorts, type Rule } from "../../../types";
   import { autolistTip } from "../../../utils/autolist-tip";
   import { isValidPorts, VALIDATOP_MAP } from "../../../utils/rule-validators";
-  import { deviceNames, namedHosts } from "../../logs/journal";
+  import { deviceNames } from "../../logs/journal";
 
   type Props = {
     rule: Rule;
@@ -67,7 +67,7 @@
       ? autolistTip(
           rule.rule,
           autolist.data?.candidates ?? [],
-          deviceNames(namedHosts(hosts.list, hosts.peers)),
+          deviceNames(hosts.list),
           t,
           locale.current,
         )

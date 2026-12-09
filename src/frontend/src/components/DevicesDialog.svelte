@@ -3,7 +3,6 @@
 
   import { fetchHosts } from "../data/hosts.svelte";
   import { t } from "../data/locale.svelte";
-  import { fetchPolicies } from "../data/policies.svelte";
   import { loadSettings, settings } from "../modules/settings/settings.svelte";
   import DevicePicker from "./DevicePicker.svelte";
   import Button from "./ui/Button.svelte";
@@ -29,7 +28,6 @@
 
   $effect(() => {
     if (open) {
-      void fetchPolicies();
       void fetchHosts();
       if (!settings.loaded) void loadSettings();
     }
@@ -107,7 +105,7 @@
     {#if nothingChosen}
       <p class="hint done-hint" id="devices-done-hint">
         {t(
-          "Switch on at least one device or policy, or choose “For every device”. To make the group work for nobody, switch the group off on the main page.",
+          "Switch on at least one device, or choose “For every device”. To make the group work for nobody, switch the group off on the main page.",
         )}
       </p>
     {/if}

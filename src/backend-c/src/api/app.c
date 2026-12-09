@@ -16,7 +16,8 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "firc/keenetic_rci.h"
+#include "firc/ifmeta.h"
+#include "firc/neighdev.h"
 #include "firc/mark.h"
 #include "firc/json.h"
 #include "firc/utf8.h"
@@ -162,7 +163,6 @@ struct firc_app {
     size_t n_retired;
     firc_dns_pipeline_t *pipeline;
     firc_resolve_router_t *router;   /* borrowed, nullable */
-    firc_kn_resolvers_t *resolvers;  /* borrowed, nullable */
     uint32_t start_idx;
     bool running;
 
@@ -237,7 +237,6 @@ struct firc_app {
     /* counted by the committer, folded into the report by the loop; atomic since the loop must not take nf_mu here */
     _Atomic uint32_t tap_failed_passes;
     uint32_t tap_failed_passes_seen; /* loop thread only */
-    firc_devsel_policy_fn tap_policy;
     firc_devsel_device_fn tap_device;
     void *tap_resolver_ud;
     _Atomic bool al_on;
@@ -1112,17 +1111,6 @@ static void end_sync_in_flight(firc_app_t *app, firc_group_t *g, const char *why
     }
 }
 
-/* a firmware-listed resolver inside firc's own pool routes nowhere; filtered here, the one place both are held */
-static size_t drop_pool_addrs(firc_resolver_addr_t *arr, size_t n, const firc_fakeip_t *pool) {
-    if (pool == NULL) { return n; }
-    size_t kept = 0;
-    for (size_t i = 0; i < n; i++) {
-        if (firc_fakeip_overlaps(pool, &arr[i].ip, (uint8_t)(arr[i].ip.len * 8u))) { continue; }
-        arr[kept++] = arr[i];
-    }
-    return kept;
-}
-
 static bool cf_eligible(const firc_app_t *app, const firc_ruleset_t *rs) {
     const firc_group_t *g = firc_ruleset_group(rs);
     return g->cloudflare && !firc_group_is_block(g) && !firc_group_is_dns(g) && firc_ruleset_routed(rs) &&
@@ -1303,10 +1291,7 @@ void firc_app_republish_resolve_routes(firc_app_t *app) {
     if (app->router == NULL) { return; }
     size_t n = app->n_rulesets;
     firc_resolve_input_t *in = n ? calloc(n, sizeof(*in)) : NULL;
-    firc_resolver_addr_t (*fw)[FIRC_RESOLVE_MAX_SERVERS] = n ? calloc(n, sizeof(*fw)) : NULL;
-    if (n != 0 && (in == NULL || fw == NULL)) {
-        free(in);
-        free(fw);
+    if (n != 0 && in == NULL) {
         FIRC_WARN("failed to rebuild the group resolver routes: out of memory");
         return;
     }
@@ -1323,9 +1308,8 @@ void firc_app_republish_resolve_routes(firc_app_t *app) {
         in[i].desync = group_on_desync(app, rs);
         in[i].v6_route = firc_group_is_dns(g) || (firc_ruleset_has_iface_route(rs, AF_INET6) && !in[i].desync);
         in[i].ktcp = ktcp_redirected(app, group_tunnel(app, rs)) && app->last_off == FIRC_KTCP_OFF_NONE;
-        in[i].firmware = fw[i];
-        in[i].n_firmware = firc_kn_resolvers_for(app->resolvers, active, fw[i], FIRC_RESOLVE_MAX_SERVERS);
-        in[i].n_firmware = drop_pool_addrs(fw[i], in[i].n_firmware, app->pool);
+        in[i].firmware = NULL;
+        in[i].n_firmware = 0;
         in[i].intern = app->doh != NULL ? doh_intern : NULL;
         in[i].keep = app->doh != NULL ? doh_keep : NULL;
         in[i].intern_ud = app->doh;
@@ -1334,7 +1318,6 @@ void firc_app_republish_resolve_routes(firc_app_t *app) {
     firc_doh_intern_begin(app->doh);
     firc_err_t err = firc_resolve_table_build(in, n, firc_resolve_router_table(app->router), &t);
     free(in);
-    free(fw);
     if (err == FIRC_OK) { firc_doh_intern_end(app->doh); }
     if (err != FIRC_OK) {
         FIRC_WARN("failed to rebuild the group resolver routes: %s", firc_err_str(err));
@@ -1421,7 +1404,6 @@ firc_app_t *firc_app_create(const firc_app_deps_t *deps) {
     app->ct = deps->ct;
     app->sets = deps->sets;
     app->router = deps->router;
-    app->resolvers = deps->resolvers;
     app->pool = deps->pool;
     /* pool prefixes never change; copied so a pass reads no live pool */
     for (unsigned fam = 0; fam < 2; fam++) {
@@ -3330,18 +3312,8 @@ static bool all_digits(const char *p, const char *end) {
     return true;
 }
 
-static bool is_radio(const char *name) {
-    if (strncmp(name, "ra", 2) != 0) { return false; }
-    const char *p = name + 2;
-    if (*p == 'i') { p++; }
-    const char *end = p + strlen(p);
-    const char *dot = strchr(p, '.');
-    if (dot == NULL) { return all_digits(p, end); }
-    return all_digits(p, dot) && all_digits(dot + 1, end);
-}
-
 static bool iface_listed(const char *name) {
-    return strcmp(name, "lo") != 0 && strcmp(name, "ezcfg0") != 0 && !is_radio(name);
+    return strcmp(name, "lo") != 0;
 }
 
 bool firc_iface_listed_for_test(const char *name) { return iface_listed(name); }
@@ -3351,16 +3323,16 @@ static bool named_with_number(const char *name, const char *prefix) {
     return strncmp(name, prefix, n) == 0 && all_digits(name + n, name + strlen(name));
 }
 
-static firc_iface_role_t iface_role(const char *name, unsigned flags, bool inet, const firc_tunnels_t *ts) {
+static firc_iface_role_t iface_role(const char *name, unsigned flags, bool wan, const firc_tunnels_t *ts) {
     if (firc_tunnels_by_device(ts, name) != NULL) { return FIRC_IFACE_TUNNEL; }
-    if (inet) { return FIRC_IFACE_WAN; }
+    if (wan) { return FIRC_IFACE_WAN; }
     if ((flags & IFF_POINTOPOINT) != 0) { return FIRC_IFACE_TUNNEL; }
     if (named_with_number(name, "br")) { return FIRC_IFACE_LAN; }
     return FIRC_IFACE_OTHER;
 }
 
-firc_iface_role_t firc_iface_role_for_test(const char *name, unsigned flags, bool inet, const firc_tunnels_t *ts) {
-    return iface_role(name, flags, inet, ts);
+firc_iface_role_t firc_iface_role_for_test(const char *name, unsigned flags, bool wan, const firc_tunnels_t *ts) {
+    return iface_role(name, flags, wan, ts);
 }
 
 const char *firc_iface_role_name(firc_iface_role_t role) {
@@ -3373,12 +3345,12 @@ const char *firc_iface_role_name(firc_iface_role_t role) {
     return "other";
 }
 
-firc_err_t firc_app_list_interfaces(const firc_kn_aliases_t *aliases, const firc_tunnels_t *ts, firc_iface_info_t **out,
+firc_err_t firc_app_list_interfaces(const firc_iface_metas_t *metas, const firc_tunnels_t *ts, firc_iface_info_t **out,
                                     size_t *out_n) {
     *out = NULL;
     *out_n = 0;
-    static const firc_kn_aliases_t none = {0};
-    if (aliases == NULL) { aliases = &none; }
+    static const firc_iface_metas_t none = {0};
+    if (metas == NULL) { metas = &none; }
 
     struct ifaddrs *ifap;
     if (getifaddrs(&ifap) != 0) { return firc_err_from_errno(errno); }
@@ -3412,14 +3384,9 @@ firc_err_t firc_app_list_interfaces(const firc_kn_aliases_t *aliases, const firc
         }
         memset(&arr[n], 0, sizeof(arr[n]));
         snprintf(arr[n].id, sizeof(arr[n].id), "%s", p->ifa_name);
-        const char *description = firc_kn_aliases_lookup(aliases, arr[n].id);
-        if (description) { snprintf(arr[n].name, sizeof(arr[n].name), "%.63s", description); }
-        const char *ndms_name = firc_kn_aliases_ndms_name(aliases, arr[n].id);
-        if (ndms_name) { snprintf(arr[n].ndms_name, sizeof(arr[n].ndms_name), "%.63s", ndms_name); }
-        arr[n].role = iface_role(arr[n].id, p->ifa_flags, firc_kn_aliases_inet(aliases, arr[n].id), ts);
-        if (aliases->n > 0 && arr[n].role != FIRC_IFACE_TUNNEL && !firc_kn_aliases_known(aliases, arr[n].id)) {
-            continue;
-        }
+        const char *alias = firc_iface_metas_alias(metas, arr[n].id);
+        if (alias) { snprintf(arr[n].name, sizeof(arr[n].name), "%.63s", alias); }
+        arr[n].role = iface_role(arr[n].id, p->ifa_flags, firc_iface_metas_wan(metas, arr[n].id), ts);
         n++;
     }
     freeifaddrs(ifap);
@@ -4569,7 +4536,6 @@ static void on_tap_readable(firc_loop_t *loop, int fd, uint32_t events, void *ud
     d.ctx.pool = &app->tap_pool;
     d.ctx.pipeline = app->pipeline;
     d.ctx.recall = app->pipeline != NULL ? firc_dns_pipeline_recall(app->pipeline) : NULL;
-    d.ctx.policy = app->tap_policy;
     d.ctx.device = app->tap_device;
     d.ctx.ud = app->tap_resolver_ud;
     d.report = app->tap_report;
@@ -4588,10 +4554,8 @@ static void on_tap_readable(firc_loop_t *loop, int fd, uint32_t events, void *ud
     }
 }
 
-void firc_app_set_policy_resolver(firc_app_t *app, firc_devsel_policy_fn policy,
-                                  firc_devsel_device_fn device, void *ud) {
+void firc_app_set_device_resolver(firc_app_t *app, firc_devsel_device_fn device, void *ud) {
     if (app == NULL) { return; }
-    app->tap_policy = policy;
     app->tap_device = device;
     app->tap_resolver_ud = ud;
 }
@@ -4655,7 +4619,7 @@ static bool autolist_eligible(void *ud, const firc_ip_t *client) {
     const firc_group_snapshot_t *g = autolist_target(app);
     if (g == NULL || g->block >= 0 || g->dns_only) { return false; }
     if (g->devices == NULL) { return true; }
-    return firc_devsel_allows(g->devices, client, app->tap_policy, app->tap_device, app->tap_resolver_ud);
+    return firc_devsel_allows(g->devices, client, app->tap_device, app->tap_resolver_ud);
 }
 
 static void autolist_hint(void *ud, const firc_ip_t *client, const char *name, const firc_ip_t *reals,
@@ -4972,8 +4936,8 @@ static void autolist_bypassed(void *ud, const firc_autolist_failure_t *f) {
 static bool autolist_counts(const firc_app_t *app, const firc_ip_t *client, const char *name,
                             char group[FIRC_ID_STR_LEN]) {
     const firc_ruleset_snapshot_t *snap = firc_dns_pipeline_snapshot(app->pipeline);
-    const firc_group_snapshot_t *owner = firc_ruleset_snapshot_owner(snap, name, client, app->tap_policy,
-                                                                     app->tap_device, app->tap_resolver_ud, NULL);
+    const firc_group_snapshot_t *owner = firc_ruleset_snapshot_owner(snap, name, client, app->tap_device,
+                                                                     app->tap_resolver_ud, NULL);
     if (owner == NULL || owner->block >= 0 || owner->dns_only) { return false; }
     firc_id_format(owner->id, group);
     return true;
@@ -5581,7 +5545,7 @@ firc_err_t firc_app_autolist_apply(firc_app_t *app) {
 static bool autolist_admits_all(const firc_app_t *app, const firc_group_snapshot_t *g, const firc_autolist_addr_t *a) {
     if (g->block >= 0 || g->dns_only) { return false; }
     for (uint8_t i = 0; g->devices != NULL && i < a->n_clients; i++) {
-        if (!firc_devsel_allows(g->devices, &a->clients[i], app->tap_policy, app->tap_device, app->tap_resolver_ud)) {
+        if (!firc_devsel_allows(g->devices, &a->clients[i], app->tap_device, app->tap_resolver_ud)) {
             return false;
         }
     }
@@ -5642,14 +5606,9 @@ void firc_app_autolist_status(const firc_app_t *app, firc_autolist_status_t *out
     out->n_results = firc_al_probes_results(app->al_probes, now, out->results, FIRC_AUTOLIST_PROBE_CACHE);
 }
 
-void firc_app_set_device_lookup(firc_app_t *app, firc_devsel_mark_fn mark, firc_devsel_hosts_fn hosts,
-                                firc_devsel_policy_hosts_fn policy_hosts, firc_devsel_policy_nets_fn policy_nets,
-                                void *ud) {
+void firc_app_set_device_lookup(firc_app_t *app, firc_devsel_hosts_fn hosts, void *ud) {
     if (app == NULL) { return; }
-    app->lookup.policy_mark = mark;
     app->lookup.host_addrs = hosts;
-    app->lookup.policy_hosts = policy_hosts;
-    app->lookup.policy_nets = policy_nets;
     app->lookup.ud = ud;
 }
 
@@ -5774,10 +5733,6 @@ firc_err_t firc_app_move_group(firc_app_t *app, firc_id_t id, size_t to, bool bl
     return err;
 }
 
-void firc_app_set_policies_read(firc_app_t *app, bool (*read)(void *ud)) {
-    if (app != NULL) { app->lookup.policies_read = read; }
-}
-
 void firc_app_devices_changed(firc_app_t *app) {
     if (app == NULL || !app->running) { return; }
     /* compared before taking nf_mu, so a table that moved no chain costs the committer nothing */
@@ -5795,7 +5750,7 @@ void firc_app_devices_changed(firc_app_t *app) {
         firc_err_t err = firc_ruleset_refresh_devices(rs, &changed);
         if (err != FIRC_OK) {
             const char *name = firc_ruleset_group(rs)->name;
-            FIRC_WARN("group \"%s\": its devices chain could not follow the firmware's host table (%s); it keeps "
+            FIRC_WARN("group \"%s\": its devices chain could not follow the system's device table (%s); it keeps "
                       "the one it had", name != NULL ? name : "", firc_err_str(err));
             continue;
         }

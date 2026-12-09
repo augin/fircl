@@ -410,8 +410,8 @@ firc_err_t firc_auth_authenticate_from(const char *shadow_path, const char *pass
         char safe[64];
         quote_login(login, safe, sizeof(safe));
         firc_lograte_say(&g_said_odd_hash, FIRC_AUTH_SAY_EVERY_MS, FIRC_LOG_WARN, NULL,
-                         "login refused for \"%s\": this build cannot compute the hash in %s -- "
-                         "firc knows $1$, $5$ and $6$, and that one starts \"%.3s\"",
+                         "login refused for \"%s\": neither firc nor the system crypt can compute the hash "
+                         "in %s -- that one starts \"%.3s\"",
                          safe, shadow_path, password_hash);
         login_failed();
         return FIRC_ERR_INVAL;

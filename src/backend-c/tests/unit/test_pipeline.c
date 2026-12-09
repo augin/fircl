@@ -847,20 +847,21 @@ TEST no_fake_v6_where_v6_cannot_be_routed(void) {
     PASS();
 }
 
-static bool kids_policy(const char *policy, const firc_ip_t *client, void *ud) {
-    (*(int *)ud)++;
-    return strcmp(policy, "Kids") == 0 && client->len == 4 && client->b[3] == 42;
-}
-
-/* The listed device at 192.168.1.10, which also holds fd00::10. */
-static size_t listed_device(const firc_ip_t *client, firc_ip_t *out, size_t cap, firc_mac_t *mac, void *ud) {
-    (void)ud;
-    (void)mac;
+/* The device table: 192.168.1.10 also holds fd00::10, and 10.0.0.42 is the TV at MAC aa:bb:cc:dd:ee:02. */
+static size_t table_device(const firc_ip_t *client, firc_ip_t *out, size_t cap, firc_mac_t *mac, void *ud) {
+    int *asked = ud;
+    if (asked != NULL) { (*asked)++; }
     static const firc_ip_t v6 = {{0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10}, 16};
     static const firc_ip_t v4 = {{192, 168, 1, 10}, 4};
-    if (cap < 1 || client->len != 16 || memcmp(client->b, v6.b, 16) != 0) { return 0; }
-    out[0] = v4;
-    return 1;
+    static const firc_ip_t kid = {{10, 0, 0, 42}, 4};
+    static const firc_mac_t tv = {{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x02}};
+    if (client->len == 16 && memcmp(client->b, v6.b, 16) == 0) {
+        if (cap < 1) { return 0; }
+        out[0] = v4;
+        return 1;
+    }
+    if (client->len == 4 && memcmp(client->b, kid.b, 4) == 0) { *mac = tv; }
+    return 0;
 }
 
 /* Catches: a client outside the selector rewritten, or one inside it passed the real answer. */
@@ -870,7 +871,7 @@ TEST a_group_applies_only_to_the_devices_it_names(void) {
     firc_group_t *g = cfg.groups[0];
     g->devices.allow = calloc(2, sizeof(char *));
     g->devices.allow[0] = strdup("192.168.1.0/24");
-    g->devices.allow[1] = strdup("policy:Kids");
+    g->devices.allow[1] = strdup("mac:aa:bb:cc:dd:ee:02");
     g->devices.n_allow = 2;
     g->devices.deny = calloc(1, sizeof(char *));
     g->devices.deny[0] = strdup("192.168.1.5");
@@ -878,7 +879,7 @@ TEST a_group_applies_only_to_the_devices_it_names(void) {
     rw_fixture_t f;
     rw_up_cfg(&f, cfg, 64);
     int asked = 0;
-    firc_dns_pipeline_set_policy_resolver(f.p, kids_policy, listed_device, &asked);
+    firc_dns_pipeline_set_device_resolver(f.p, table_device, &asked);
 
     firc_ip_t listed = {{192, 168, 1, 10}, 4}, denied = {{192, 168, 1, 5}, 4};
     firc_ip_t stranger = {{10, 0, 0, 7}, 4}, kid = {{10, 0, 0, 42}, 4};
@@ -906,9 +907,9 @@ TEST a_group_applies_only_to_the_devices_it_names(void) {
     firc_fakeip_mark_committed(f.pool, firc_fakeip_gen(f.pool));
 
     msg = chain_answer();
-    ASSERT_EQ_FMTm("a device the policy resolver puts in the policy is rewritten", (int)FIRC_DNS_REWRITTEN,
+    ASSERT_EQ_FMTm("a device the selector names by MAC is rewritten", (int)FIRC_DNS_REWRITTEN,
                    (int)firc_dns_pipeline_handle_message(f.p, msg, 1000, &kid, NULL), "%d");
-    ASSERTm("the resolver was asked", asked > 0);
+    ASSERTm("the device table was asked", asked > 0);
     firc_dns_msg_free(msg);
 
     msg = chain_answer();

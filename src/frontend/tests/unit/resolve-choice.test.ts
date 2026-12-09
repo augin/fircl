@@ -7,7 +7,6 @@ import {
   autoEffectiveLine,
   autoEffectiveServers,
   desyncHintText,
-  firmwareServersFor,
   healthTag,
   isSavedAutoUnchanged,
   modeOf,
@@ -19,11 +18,6 @@ import {
   submittedResolve,
 } from "../../src/modules/groups/resolve-choice.ts";
 import { GroupResolverSchema } from "../../src/types.ts";
-
-const BENCH = [
-  { interface: "nwg0", servers: ["9.9.9.9", "1.0.0.1"] },
-  { interface: "nwg1", servers: ["1.1.1.1", "1.0.0.1"] },
-];
 
 describe("the dialog's DNS choice", () => {
   // Catches a group with a server reading as "auto", or "off" keeping a server.
@@ -38,17 +32,9 @@ describe("the dialog's DNS choice", () => {
     assert.deepStrictEqual(resolveOf("off", "8.8.8.8"), { tunnel: false, server: "" });
   });
 
-  // Catches the effective list taken from another interface.
-  it("shows the firmware's resolvers for the chosen interface only", () => {
-    assert.deepStrictEqual(firmwareServersFor(BENCH, "nwg0"), ["9.9.9.9", "1.0.0.1"]);
-    assert.deepStrictEqual(firmwareServersFor(BENCH, "nwg1"), ["1.1.1.1", "1.0.0.1"]);
-    assert.deepStrictEqual(firmwareServersFor(BENCH, "ppp0"), []);
-  });
-
-  // Catches a missing or duplicated suggestion (1.0.0.1, 1.1.1.1, 9.9.9.9 overlap).
-  it("suggests every firmware resolver and the well-known three, once each", () => {
-    assert.deepStrictEqual(serverSuggestions(BENCH), ["9.9.9.9", "1.0.0.1", "1.1.1.1", "8.8.8.8"]);
-    assert.deepStrictEqual(serverSuggestions([]), ["1.1.1.1", "8.8.8.8", "9.9.9.9"]);
+  // Catches a missing or duplicated suggestion among the well-known resolvers.
+  it("suggests the well-known resolvers, once each", () => {
+    assert.deepStrictEqual(serverSuggestions(), ["1.1.1.1", "8.8.8.8", "9.9.9.9"]);
   });
 
   // Catches a new group, changed interface or changed mode still trusted as the saved auto state.
@@ -68,14 +54,12 @@ describe("the dialog's DNS choice", () => {
     assert.strictEqual(isSavedAutoUnchanged(listed, "edit", "nwg1", "auto"), false);
   });
 
-  // Catches the raw firmware list shown instead of what the daemon resolved through.
-  it("shows what the daemon actually resolved through, not the raw firmware list, while editing a group's untouched auto state", () => {
-    const firmwareServers = ["2606:4700::1111"];
+  // Catches a stale list shown instead of what the daemon resolved through.
+  it("shows what the daemon actually resolved through while editing a group's untouched auto state", () => {
     assert.deepStrictEqual(
       autoEffectiveServers({
         isEditingSavedAuto: true,
         resolver: { source: "firmware", servers: [], health: CALM },
-        firmwareServers,
       }),
       [],
     );
@@ -83,7 +67,6 @@ describe("the dialog's DNS choice", () => {
       autoEffectiveServers({
         isEditingSavedAuto: true,
         resolver: { source: "firmware", servers: ["9.9.9.9"], health: CALM },
-        firmwareServers,
       }),
       ["9.9.9.9"],
     );
@@ -91,21 +74,19 @@ describe("the dialog's DNS choice", () => {
       autoEffectiveServers({
         isEditingSavedAuto: true,
         resolver: { source: "none", servers: [], health: CALM },
-        firmwareServers,
       }),
-      firmwareServers,
+      [],
     );
     assert.deepStrictEqual(
-      autoEffectiveServers({ isEditingSavedAuto: false, resolver: undefined, firmwareServers }),
-      firmwareServers,
+      autoEffectiveServers({ isEditingSavedAuto: false, resolver: undefined }),
+      [],
     );
     assert.deepStrictEqual(
       autoEffectiveServers({
         isEditingSavedAuto: false,
         resolver: { source: "firmware", servers: ["9.9.9.9"], health: CALM },
-        firmwareServers,
       }),
-      firmwareServers,
+      [],
     );
   });
 
@@ -373,7 +354,6 @@ describe("the bulk DNS choice", () => {
 });
 
 describe("the DoH default of a desync group", () => {
-  const firmwareServers = ["9.9.9.9"];
   const DEFAULT = ["https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"];
   const t = (s: string) => s;
 
@@ -382,33 +362,29 @@ describe("the DoH default of a desync group", () => {
       autoEffectiveServers({
         isEditingSavedAuto: false,
         resolver: undefined,
-        firmwareServers,
         desync: true,
       }),
       DEFAULT,
     );
   });
 
-  it("keeps the firmware's servers for an interface that is not desync", () => {
+  it("shows nothing for an interface that is not desync and has no servers", () => {
     assert.deepStrictEqual(
       autoEffectiveServers({
         isEditingSavedAuto: false,
         resolver: undefined,
-        firmwareServers,
         desync: false,
       }),
-      firmwareServers,
+      [],
     );
   });
 
   const IDLE = "the DoH default is not in use right now — common upstream";
-  const NO_FIRMWARE = "the firmware has no DNS for this interface — common upstream";
 
   it("says the DoH default is idle when the daemon reports it with no servers", () => {
     const params = {
       isEditingSavedAuto: true,
       resolver: { source: "desync-default" as const, servers: [], health: CALM },
-      firmwareServers,
       desync: true,
     };
     assert.deepStrictEqual(autoEffectiveServers(params), []);
@@ -421,7 +397,6 @@ describe("the DoH default of a desync group", () => {
         {
           isEditingSavedAuto: true,
           resolver: { source: "desync-default", servers: [], health: CALM },
-          firmwareServers,
           desync: false,
         },
         t,
@@ -432,33 +407,26 @@ describe("the DoH default of a desync group", () => {
 
   it("lists the default servers on the line for a desync first entry", () => {
     assert.strictEqual(
-      autoEffectiveLine(
-        { isEditingSavedAuto: false, resolver: undefined, firmwareServers: [], desync: true },
-        t,
-      ),
+      autoEffectiveLine({ isEditingSavedAuto: false, resolver: undefined, desync: true }, t),
       DEFAULT.join(", "),
     );
   });
 
-  it("keeps the firmware line for an interface that is not desync", () => {
+  it("says the common upstream for an interface that is not desync and has no servers", () => {
     assert.strictEqual(
       autoEffectiveLine(
         {
           isEditingSavedAuto: true,
           resolver: { source: "firmware", servers: [], health: CALM },
-          firmwareServers,
           desync: false,
         },
         t,
       ),
-      NO_FIRMWARE,
+      "common upstream",
     );
     assert.strictEqual(
-      autoEffectiveLine(
-        { isEditingSavedAuto: false, resolver: undefined, firmwareServers: [], desync: false },
-        t,
-      ),
-      NO_FIRMWARE,
+      autoEffectiveLine({ isEditingSavedAuto: false, resolver: undefined, desync: false }, t),
+      "common upstream",
     );
   });
 

@@ -322,13 +322,6 @@ static void hx_stop(hx_t *h)
     }
 }
 
-static struct {
-    int p[2];
-    bool open;
-    uint32_t recheck;
-    bool pol_failed;
-} g_rt;
-
 static char g_wake_dir[64];
 
 static void teardown(void *ud)
@@ -345,11 +338,6 @@ static void teardown(void *ud)
     }
     setenv("FAKE_MODE", "ok", 1);
     unsetenv("FAKE_EVENTS");
-    if (g_rt.open) {
-        close(g_rt.p[0]);
-        close(g_rt.p[1]);
-        g_rt.open = false;
-    }
     tmpdirs_sweep();
 }
 
@@ -544,7 +532,7 @@ TEST get_answers_every_tunnel_in_the_agreed_shape(void)
     cJSON *ans = NULL;
     ASSERT_EQ(200, call_api("GET", "/api/v1/tunnels", NULL, &ans));
     ASSERT(same_json(ans,
-                     "{\"tunnels\":[{\"id\":\"a\",\"device\":\"tunvless0\",\"description\":\"PRAW-1\",\"enable\":true,\"routerPolicies\":false,"
+                     "{\"tunnels\":[{\"id\":\"a\",\"device\":\"tunvless0\",\"description\":\"PRAW-1\",\"enable\":true,"
                      "\"uplink\":{\"kind\":\"auto\",\"ref\":\"\"},"
                      "\"sources\":[{\"id\":\"0000000a\",\"kind\":\"link\",\"link\":\"" LINK_A "\"},"
                      "{\"id\":\"0000000b\",\"kind\":\"subscription\",\"name\":\"P\",\"url\":\"" SUB_URL "\","
@@ -552,7 +540,7 @@ TEST get_answers_every_tunnel_in_the_agreed_shape(void)
                      "\"filter\":\"^(A|B)$\",\"order\":[\"0000000b:B\"],\"exclude\":[\"0000000b:C\"],\"inbounds\":[],"
                      "\"active\":2,\"by\":\"site\",\"interval\":30,\"silence\":10,\"failback\":true,\"desync\":false,"
                      "\"advanced\":{\"timeout\":5,\"insecure\":true,\"ca\":\"/etc/ca.pem\",\"fingerprint\":\"\",\"kernelTcp\":false}},"
-                     "{\"id\":\"b\",\"device\":\"tunvless1\",\"description\":\"\",\"enable\":false,\"routerPolicies\":false,"
+                     "{\"id\":\"b\",\"device\":\"tunvless1\",\"description\":\"\",\"enable\":false,"
                      "\"uplink\":{\"kind\":\"iface\",\"ref\":\"eth9\"},\"sources\":[],"
                      "\"filter\":\"\",\"order\":[],\"exclude\":[],\"inbounds\":[],"
                      "\"active\":1,\"by\":\"connection\",\"interval\":60,\"silence\":20,\"failback\":true,\"desync\":false,"
@@ -2317,7 +2305,7 @@ TEST the_default_headers_route_lists_the_set(void)
     ASSERT_EQ(200, call_api("GET", "/api/v1/tunnels/headers", NULL, &ans));
     ASSERT(same_json(ans, "{\"headers\":[{\"name\":\"User-Agent\",\"value\":\"firc/" FIRC_VERSION "\"},"
                           "{\"name\":\"X-HWID\",\"value\":\"6e58d9776d738a31\"},"
-                          "{\"name\":\"X-Device-OS\",\"value\":\"KeeneticOS\"},"
+                          "{\"name\":\"X-Device-OS\",\"value\":\"Linux\"},"
                           "{\"name\":\"X-Ver-OS\",\"value\":\"5.01.C.6.0-1\"},"
                           "{\"name\":\"X-Device-Model\",\"value\":\"Ultra (KN-1810)\"}]}"));
     cJSON_Delete(ans);
@@ -2642,149 +2630,30 @@ static int ib_rate_poll(const char *field, double *out, int64_t *start, int64_t 
     return st;
 }
 
-static void rt_want(const firc_opkgtun_want_t *w, size_t n, void *ud)
+/* catches: the removed routerPolicies key or router object still accepted or shown */
+TEST router_fields_are_gone(void)
 {
-    (void)ud;
-    for (size_t i = 0; i < n; i++) {
-        if (strcmp(w[i].name, "OpkgTun2") == 0) {
-            g_rt.recheck = w[i].recheck;
-        }
-    }
-    if (write(g_rt.p[1], "x", 1) != 1) {
-    }
-}
-
-static size_t rt_seen(firc_opkgtun_seen_t *out, size_t cap, uint32_t *swept, void *ud)
-{
-    (void)ud;
-    char buf[64];
-    while (read(g_rt.p[0], buf, sizeof buf) > 0) {
-    }
-    *swept = 0;
-    if (cap < 1) {
-        return 0;
-    }
-    memset(out, 0, sizeof *out);
-    snprintf(out->name, sizeof out->name, "OpkgTun2");
-    out->state = FIRC_OPKG_FAILED;
-    out->saved = true;
-    out->rechecked = g_rt.recheck;
-    snprintf(out->error, sizeof out->error, "NDM said no");
-    if (g_rt.pol_failed) {
-        out->policies = FIRC_OPKG_POL_FAILED;
-        snprintf(out->pol_error, sizeof out->pol_error, "global priority should be non-zero");
-    }
-    return 1;
-}
-
-static void rt_none(void *ud)
-{
-    (void)ud;
-}
-
-static void rt_attach(hx_t *h)
-{
-    const firc_tunrun_router_t r = {rt_want, rt_seen, rt_none, rt_none, g_rt.p[0], NULL, NULL};
-    firc_tunrun_set_router(h->run, &r);
-}
-
-static void rt_detach(hx_t *h)
-{
-    firc_tunrun_set_router(h->run, NULL);
-}
-
-/* catches: a router object on a tunvless tunnel, saved taken from ready, or NDM's error and the why not shown */
-TEST router_only_for_opkg(void)
-{
-    memset(&g_rt, 0, sizeof g_rt);
-    ASSERT_EQ(0, pipe(g_rt.p));
-    fcntl(g_rt.p[0], F_SETFL, O_NONBLOCK);
-    g_rt.open = true;
     ASSERT(hx_start(NULL, 0) != NULL);
-    on_loop(g_hx, rt_attach);
     cJSON *ans = NULL;
-    ASSERT_EQ(200, call_api("PUT", "/api/v1/tunnels",
-                            "{\"tunnels\":[{\"id\":\"v\",\"device\":\"tunvless1\",\"enable\":false,\"sources\":[{\"id\":"
-                            "\"0000000a\",\"kind\":\"link\",\"link\":\"" LINK_A "\"}]},{\"id\":\"o\",\"device\":"
-                            "\"opkgtun2\",\"sources\":[{\"id\":\"0000000a\",\"kind\":\"link\",\"link\":\"" LINK_A
-                            "\"}]}]}",
-                            &ans));
+    ASSERT_EQ(400, put_field_error("{\"id\":\"v\",\"device\":\"tunvless1\",\"routerPolicies\":true,\"enable\":false}", &ans));
+    ASSERT(same_json(ans, "{\"error\":\"unknown key\",\"field\":\"routerPolicies\",\"tunnel\":\"v\"}"));
     cJSON_Delete(ans);
     ans = NULL;
-    bool seen = false;
-    for (int i = 0; i < 100 && !seen; i++) {
-        cJSON_Delete(ans);
-        ans = NULL;
-        ASSERT_EQ(200, call_api("GET", "/api/v1/tunnels/state", NULL, &ans));
-        const cJSON *o = tunnel_named(ans, "o");
-        seen = o != NULL && cJSON_IsObject(at(o, "router")) && cJSON_IsString(at(at(o, "router"), "state")) &&
-               strcmp(at(at(o, "router"), "state")->valuestring, "failed") == 0 &&
-               strcmp(at(o, "why")->valuestring, "NDM said no") == 0;
-        if (!seen) {
-            sleep_ms(30);
-        }
-    }
-    ASSERT(seen);
-    const cJSON *v = tunnel_named(ans, "v");
-    const cJSON *o = tunnel_named(ans, "o");
-    ASSERT(v != NULL && o != NULL);
-    ASSERT(cJSON_GetObjectItemCaseSensitive(v, "router") == NULL);
-    ASSERT_STR_EQ("", at(v, "why")->valuestring);
-    ASSERT_STR_EQ("router", at(o, "status")->valuestring);
-    ASSERT(same_json(at(o, "router"), "{\"name\":\"OpkgTun2\",\"state\":\"failed\",\"saved\":true,\"error\":\"NDM said "
-                                      "no\",\"policies\":{\"state\":\"off\",\"error\":\"\"}}"));
-    cJSON_Delete(ans);
-    on_loop(g_hx, rt_detach);
-    PASS();
-}
-
-/* catches: routerPolicies dropped on the way in or out, router.policies not shown, or the switch let onto a tunvless device */
-TEST router_policies_are_echoed_shown_and_refused_off_opkg(void)
-{
-    memset(&g_rt, 0, sizeof g_rt);
-    ASSERT_EQ(0, pipe(g_rt.p));
-    fcntl(g_rt.p[0], F_SETFL, O_NONBLOCK);
-    g_rt.open = true;
-    g_rt.pol_failed = true;
-    ASSERT(hx_start(NULL, 0) != NULL);
-    on_loop(g_hx, rt_attach);
-    cJSON *ans = NULL;
     ASSERT_EQ(200, call_api("PUT", "/api/v1/tunnels",
-                            "{\"tunnels\":[{\"id\":\"o\",\"device\":\"opkgtun2\",\"routerPolicies\":true,\"sources\":"
-                            "[{\"id\":\"0000000a\",\"kind\":\"link\",\"link\":\"" LINK_A "\"}]}]}",
+                            "{\"tunnels\":[{\"id\":\"a\",\"device\":\"tunvless0\",\"enable\":false,\"sources\":[{\"id\":"
+                            "\"0000000a\",\"kind\":\"link\",\"link\":\"" LINK_A "\"}]}]}",
                             &ans));
     cJSON_Delete(ans);
     ans = NULL;
     ASSERT_EQ(200, call_api("GET", "/api/v1/tunnels", NULL, &ans));
     const cJSON *t = cJSON_GetArrayItem(at(ans, "tunnels"), 0);
-    ASSERT(cJSON_IsTrue(at(t, "routerPolicies")));
+    ASSERT(t != NULL && cJSON_GetObjectItemCaseSensitive(t, "routerPolicies") == NULL);
     cJSON_Delete(ans);
     ans = NULL;
-    bool seen = false;
-    for (int i = 0; i < 100 && !seen; i++) {
-        cJSON_Delete(ans);
-        ans = NULL;
-        ASSERT_EQ(200, call_api("GET", "/api/v1/tunnels/state", NULL, &ans));
-        const cJSON *o = tunnel_named(ans, "o");
-        seen = o != NULL && cJSON_IsObject(at(o, "router"));
-        if (!seen) {
-            sleep_ms(30);
-        }
-    }
-    ASSERT(seen);
-    ASSERT(same_json(at(at(tunnel_named(ans, "o"), "router"), "policies"),
-                     "{\"state\":\"failed\",\"error\":\"global priority should be non-zero\"}"));
+    ASSERT_EQ(200, call_api("GET", "/api/v1/tunnels/state", NULL, &ans));
+    const cJSON *o = tunnel_named(ans, "a");
+    ASSERT(o != NULL && cJSON_GetObjectItemCaseSensitive(o, "router") == NULL);
     cJSON_Delete(ans);
-    ans = NULL;
-    ASSERT_EQ(400, put_field_error("{\"id\":\"v\",\"device\":\"tunvless1\",\"routerPolicies\":true,\"enable\":false}", &ans));
-    ASSERT(same_json(ans, "{\"error\":\"routerPolicies needs an opkgtun<N> device\",\"field\":\"routerPolicies\","
-                          "\"tunnel\":\"v\"}"));
-    cJSON_Delete(ans);
-    ans = NULL;
-    ASSERT_EQ(400, put_field_error("{\"id\":\"v\",\"device\":\"opkgtun1\",\"routerPolicies\":\"yes\",\"enable\":false}", &ans));
-    ASSERT(same_json(ans, "{\"error\":\"must be true or false\",\"field\":\"routerPolicies\",\"tunnel\":\"v\"}"));
-    cJSON_Delete(ans);
-    on_loop(g_hx, rt_detach);
     PASS();
 }
 
@@ -3067,8 +2936,7 @@ SUITE(tunnels_api)
     RUN_TEST(put_inbound_of_a_disabled_tunnel_is_not_probed);
     RUN_TEST(state_has_inbounds);
     RUN_TEST(inbound_rates_are_the_byte_difference_over_the_time_between_polls);
-    RUN_TEST(router_only_for_opkg);
-    RUN_TEST(router_policies_are_echoed_shown_and_refused_off_opkg);
+    RUN_TEST(router_fields_are_gone);
     RUN_TEST(speedtest_without_iperf3_is_refused_as_such);
     RUN_TEST(speedtest_result_shows_on_its_node_row_until_the_node_changes);
     RUN_TEST(speedtest_refuses_nodes_the_tunnel_does_not_use);

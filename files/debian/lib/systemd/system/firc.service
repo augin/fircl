@@ -1,0 +1,24 @@
+[Unit]
+Description=firc - domain-based traffic routing
+Documentation=https://firc.hoaxisr.ru
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/fircd
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+# The self-updater installs a package from a process of this unit while the daemon stops for the swap:
+# only the main process is killed, or an install in flight would be cut short.
+KillMode=process
+# The API socket and the pool state live in /run/firc (0700); the identity and caches in /var/lib/firc.
+RuntimeDirectory=firc
+RuntimeDirectoryMode=0700
+StateDirectory=firc
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

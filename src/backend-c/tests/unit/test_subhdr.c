@@ -23,7 +23,7 @@ TEST the_defaults_name_the_router_in_order(void)
     ASSERT_EQ_FMT((size_t)5, s.n, "%zu");
     ASSERT(is_at(&s, 0, "User-Agent", "firc/" FIRC_VERSION));
     ASSERT(is_at(&s, 1, "X-HWID", "6e58d9776d738a31"));
-    ASSERT(is_at(&s, 2, "X-Device-OS", "KeeneticOS"));
+    ASSERT(is_at(&s, 2, "X-Device-OS", "Linux"));
     ASSERT(is_at(&s, 3, "X-Ver-OS", "5.01.C.6.0-1"));
     ASSERT(is_at(&s, 4, "X-Device-Model", "Ultra (KN-1810)"));
     PASS();
@@ -36,7 +36,7 @@ TEST a_value_rci_did_not_give_is_left_out(void)
     firc_subhdr_defaults(NULL, "", "Ultra\x01", &s);
     ASSERT_EQ_FMT((size_t)2, s.n, "%zu");
     ASSERT(is_at(&s, 0, "User-Agent", "firc/" FIRC_VERSION));
-    ASSERT(is_at(&s, 1, "X-Device-OS", "KeeneticOS"));
+    ASSERT(is_at(&s, 1, "X-Device-OS", "Linux"));
     PASS();
 }
 

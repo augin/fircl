@@ -1476,7 +1476,7 @@ TEST the_fetch_sends_the_defaults_and_the_own_headers(void)
     ASSERT(run_until(&f, changed_once, NULL, 3000));
     ASSERT_STR_EQ("firc/" FIRC_VERSION, sent("User-Agent"));
     ASSERT_STR_EQ("6e58d9776d738a31", sent("X-HWID"));
-    ASSERT_STR_EQ("KeeneticOS", sent("X-Device-OS"));
+    ASSERT_STR_EQ("Linux", sent("X-Device-OS"));
     ASSERT_STR_EQ("5.01.C.6.0-1", sent("X-Ver-OS"));
     ASSERT_EQ(NULL, seen("X-Device-Model"));
     ASSERT_STR_EQ("1", sent("X-Extra"));

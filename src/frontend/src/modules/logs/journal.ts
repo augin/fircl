@@ -6,7 +6,6 @@ import type {
   LogEvent,
   LogLevel,
 } from "../../data/events.svelte";
-import type { PeerName } from "../../data/hosts.svelte";
 
 import type { Host } from "../../utils/device-picker";
 
@@ -86,19 +85,13 @@ export function matches(e: JournalEvent, f: JournalFilter): boolean {
   return true;
 }
 
-export type NamedHost = Pick<Host, "mac" | "name" | "ip" | "ip6">;
-
-export function namedHosts(list: NamedHost[], peers: PeerName[]): NamedHost[] {
-  const held = new Set(list.filter((h) => h.name).flatMap((h) => [h.ip, ...h.ip6]));
-  const extra = peers.filter((p) => !held.has(p.ip));
-  return [...list, ...extra.map((p) => ({ mac: "", name: p.name, ip: p.ip, ip6: [] }))];
-}
+export type NamedHost = Pick<Host, "mac" | "ip" | "ip6">;
 
 export function deviceNames(list: NamedHost[]): Map<string, string> {
   const names = new Map<string, string>();
   for (const h of list) {
-    if (!h.name) continue;
-    for (const addr of [h.ip, ...h.ip6]) if (addr) names.set(addr.toLowerCase(), h.name);
+    if (!h.mac) continue;
+    for (const addr of [h.ip, ...h.ip6]) if (addr) names.set(addr.toLowerCase(), h.mac);
   }
   return names;
 }

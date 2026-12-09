@@ -10,7 +10,6 @@
 #include "firc/ktcp.h"
 #include "firc/log.h"
 #include "firc/loop.h"
-#include "firc/opkgtun.h"
 #include "firc/rtnl.h"
 #include "firc/tunnels.h"
 #include "firc/tunnodes.h"
@@ -46,37 +45,16 @@ void firc_tunrun_refresh_inbounds(firc_tunrun_t *t);
    An uplink a child no longer needs is removed only once that child has been reaped. */
 firc_err_t firc_tunrun_apply(firc_tunrun_t *t, firc_tunnels_t *want);
 
-typedef struct firc_tunrun_router {
-    void (*want)(const firc_opkgtun_want_t *w, size_t n, void *ud);
-    size_t (*seen)(firc_opkgtun_seen_t *out, size_t cap, uint32_t *swept, void *ud);
-    void (*sweep)(void *ud);
-    void (*pass)(void *ud);
-    int fd;
-    void *ud;
-    void (*trip)(const char *name, void *ud);
-} firc_tunrun_router_t;
-
-/* Takes a copy of r: the opkgtun<N> records are wanted through it, its fd is watched for their states, and every
-   spawn asks first; NULL detaches. */
-void firc_tunrun_set_router(firc_tunrun_t *t, const firc_tunrun_router_t *r);
-
-/* The first apply; want is NULL when tunnels.yaml did not load. The router sweeps firc's records no tunnel wants
-   only after a good load and a good apply. */
+/* The first apply; want is NULL when tunnels.yaml did not load. */
 firc_err_t firc_tunrun_start(firc_tunrun_t *t, firc_tunnels_t *want);
 
-/* device went up or down: an opkgtun<N> record is checked again when that is not its tunnel's switch, and every one
-   for a NULL device (events were lost). */
+/* device went up or down: the desync fallbacks are looked at again; a NULL device means events were lost. */
 void firc_tunrun_link(firc_tunrun_t *t, const char *device, bool up);
-
-/* The OpkgTun record of tunnel id as last seen, PENDING before any; false when id is not configured or its device
-   is not opkgtun<N>. */
-bool firc_tunrun_router_of(const firc_tunrun_t *t, const char *id, firc_opkgtun_seen_t *out);
 
 /* Takes subscription bodies from subs from the next apply on; NULL detaches. */
 void firc_tunrun_set_subs(firc_tunrun_t *t, firc_tunsubs_t *subs);
 
-/* Where a refresh that drops keys of gone nodes, or a switch made in the router, writes the running set; kept, not
-   copied; NULL writes nothing and puts the router's switch back. */
+/* Where a refresh that drops keys of gone nodes writes the running set; kept, not copied; NULL writes nothing. */
 void firc_tunrun_set_path(firc_tunrun_t *t, const char *path);
 /* The changed() of firc_tunsubs_new, ud the tunrun: rebuilds every node list from the running config and
    sends the new list to the tunnels whose list changed. */
@@ -190,8 +168,6 @@ void firc_tunrun_ktcp_bytes_add_for_test(firc_tunrun_t *t, const char *device, u
 void firc_tunrun_set_indextoname_for_test(char *(*fn)(unsigned index, char *name));
 
 void firc_tunrun_set_list_max_for_test(firc_tunrun_t *t, size_t bytes); /* test seam: tunvless's stdin limit */
-/* Test seam: one pass of the main-default guard now, on the clock firc_tunrun_set_watch_for_test sets. */
-void firc_tunrun_guard_for_test(firc_tunrun_t *t);
 /* Test seam: the clock and the period of the check for a tunnel with no working node; returns its timer, 0 none. */
 int firc_tunrun_set_watch_for_test(firc_tunrun_t *t, int64_t (*now_ms)(void), int period_ms);
 

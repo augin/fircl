@@ -4,7 +4,6 @@
   import { fetchHosts, hosts } from "../../data/hosts.svelte";
   import { interfaces } from "../../data/interfaces.svelte";
   import { t } from "../../data/locale.svelte";
-  import { fetchPolicies, policies } from "../../data/policies.svelte";
 
   import { ifaceTitle } from "../../data/iface-choices";
   import { DeviceSelectorSchema } from "../../types";
@@ -28,7 +27,6 @@
 
   $effect(() => {
     void fetchHosts();
-    void fetchPolicies(true);
     fetcher
       .get<{ groups?: unknown }>("/groups", { quiet: true })
       .then((data) => {
@@ -38,7 +36,7 @@
       .catch(() => (groups = []));
   });
 
-  const uncovered = $derived(uncoveredSegments(groups, hosts.list, policies.list, values));
+  const uncovered = $derived(uncoveredSegments(groups, hosts.list, values));
   const titleOf = (id: string) =>
     ifaceTitle(interfaces.list.find((i) => i.id === id) ?? { id }).title;
 </script>

@@ -261,7 +261,7 @@ const installed030 = {
   ...upToDate,
   installed: { ...upToDate.installed, version: "0.3.0" },
   check: { ...newer.check, newer: false },
-  result: { version: "0.3.0", opkgExit: 0, finishedAt: 1791832000, log: "" },
+  result: { version: "0.3.0", installExit: 0, finishedAt: 1791832000, log: "" },
 };
 
 const answers: Record<Answered, unknown> = {
@@ -274,7 +274,7 @@ const answers: Record<Answered, unknown> = {
     state: "idle",
     result: {
       version: "0.3.0",
-      opkgExit: 255,
+      installExit: 255,
       finishedAt: 1791832000,
       log: "opkg: cannot install firc",
     },
@@ -282,7 +282,7 @@ const answers: Record<Answered, unknown> = {
   stale: {
     ...newer,
     state: "idle",
-    result: { version: "0.2.5", opkgExit: 0, finishedAt: 1791800000, log: "" },
+    result: { version: "0.2.5", installExit: 0, finishedAt: 1791800000, log: "" },
   },
   failed: {
     ...newer,
@@ -573,7 +573,7 @@ test("an_older_releases_result_is_not_shown", async ({ page }) => {
       r.fulfill({
         json: {
           ...installed030,
-          result: { version: "0.2.0", opkgExit: 255, finishedAt: 1791800000, log: "" },
+          result: { version: "0.2.0", installExit: 255, finishedAt: 1791800000, log: "" },
         },
       }),
   });

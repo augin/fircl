@@ -100,7 +100,7 @@ TEST device_selector_round_trips_and_an_empty_one_is_not_written(void)
         "    interface: nwg0\n"
         "    enable: true\n"
         "    devices:\n"
-        "      allow: [192.168.1.0/24, 'policy:Kids']\n"
+        "      allow: [192.168.1.0/24, 'mac:aa:bb:cc:dd:ee:0f']\n"
         "      deny: [192.168.1.5]\n"
         "    rules: []\n"
         "  - id: 0a1b2c3e\n"
@@ -110,14 +110,14 @@ TEST device_selector_round_trips_and_an_empty_one_is_not_written(void)
         "    rules: []\n";
     ASSERT_EQ(FIRC_OK, load_str(&cfg, doc));
     ASSERT_EQ_FMT((size_t)2, cfg.groups[0]->devices.n_allow, "%zu");
-    ASSERT_STR_EQ("policy:Kids", cfg.groups[0]->devices.allow[1]);
+    ASSERT_STR_EQ("mac:aa:bb:cc:dd:ee:0f", cfg.groups[0]->devices.allow[1]);
     ASSERT_EQ_FMT((size_t)1, cfg.groups[0]->devices.n_deny, "%zu");
     ASSERT_EQ_FMT((size_t)0, cfg.groups[1]->devices.n_allow, "%zu");
 
     char *out = NULL;
     size_t out_len = 0;
     ASSERT_EQ(FIRC_OK, firc_config_save_buffer(&cfg, "0.99.0", &out, &out_len));
-    ASSERT(strstr(out, "policy:Kids") != NULL);
+    ASSERT(strstr(out, "mac:aa:bb:cc:dd:ee:0f") != NULL);
     ASSERT(strstr(out, "192.168.1.5") != NULL);
     ASSERTm("one devices key: the group without a selector gets none",
             strstr(out, "devices") != NULL && strstr(strstr(out, "devices") + 7, "devices") == NULL);
@@ -589,7 +589,7 @@ TEST save_shape_matches_committed_fixture(void)
         "    ttlClamp: 5m0s\n"
         "    maxNames: 65536\n"
         "  link:\n"
-        "  - br0\n"
+        "  - eth0\n"
         "  update:\n"
         "    check: false\n"
         "  check:\n"
@@ -1747,7 +1747,7 @@ TEST a_bad_device_entry_fails_the_load_naming_the_group_and_the_key(void)
     } bad[] = {
         {"allow: ['mac:aa:bb:cc:dd:ee']", "devices.allow", "mac:aa:bb:cc:dd:ee", "MAC"},
         {"deny: [the-tv]", "devices.deny", "the-tv", "neither"},
-        {"deny: ['policy:']", "devices.deny", "policy:", "no policy"},
+        {"deny: ['policy:Kids']", "devices.deny", "policy:Kids", "neither"},
         {"allow: not-a-list", "devices.allow", "is not a list of device names", "names"},
         {"deny: [{a: b}]", "devices.deny", "is not a list of device names", "names"},
     };

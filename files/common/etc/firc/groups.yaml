@@ -4,7 +4,7 @@ configVersion: 0.7.0
 groups:
   - id: d663876a
     name: Example
-    interface: nwg0
+    interface: tunvless0
     enable: false
     rules:
       - id: 6f34ee91

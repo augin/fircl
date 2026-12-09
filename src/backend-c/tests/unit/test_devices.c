@@ -20,9 +20,9 @@ TEST an_empty_selector_allows_every_device(void) {
     ASSERT_EQ(FIRC_OK, firc_devsel_compile(NULL, 0, NULL, 0, &s));
     ASSERT(firc_devsel_is_empty(s));
     firc_ip_t c = v4(192, 168, 1, 10);
-    ASSERT(firc_devsel_allows(s, &c, NULL, NULL, NULL));
+    ASSERT(firc_devsel_allows(s, &c, NULL, NULL));
     ASSERTm("an unknown client is allowed: the daemon as it was before selectors",
-            firc_devsel_allows(s, NULL, NULL, NULL, NULL));
+            firc_devsel_allows(s, NULL, NULL, NULL));
     firc_devsel_free(s);
     PASS();
 }
@@ -36,18 +36,18 @@ TEST the_allow_list_admits_addresses_and_prefixes(void) {
     firc_ip_t in1 = v4(192, 168, 1, 10), near = v4(192, 168, 1, 11), in2 = v4(10, 200, 3, 4);
     firc_ip_t out4 = v4(172, 16, 0, 1), in6 = v6_fd00(7);
     firc_ip_t out6 = {{0xfd, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 7}, 16};
-    ASSERT(firc_devsel_allows(s, &in1, NULL, NULL, NULL));
-    ASSERT_FALSEm("a bare address is one host, not a neighbourhood", firc_devsel_allows(s, &near, NULL, NULL, NULL));
-    ASSERT(firc_devsel_allows(s, &in2, NULL, NULL, NULL));
-    ASSERT_FALSE(firc_devsel_allows(s, &out4, NULL, NULL, NULL));
-    ASSERT(firc_devsel_allows(s, &in6, NULL, NULL, NULL));
-    ASSERT_FALSEm("the /64 boundary is a bit boundary, not a byte one", firc_devsel_allows(s, &out6, NULL, NULL, NULL));
+    ASSERT(firc_devsel_allows(s, &in1, NULL, NULL));
+    ASSERT_FALSEm("a bare address is one host, not a neighbourhood", firc_devsel_allows(s, &near, NULL, NULL));
+    ASSERT(firc_devsel_allows(s, &in2, NULL, NULL));
+    ASSERT_FALSE(firc_devsel_allows(s, &out4, NULL, NULL));
+    ASSERT(firc_devsel_allows(s, &in6, NULL, NULL));
+    ASSERT_FALSEm("the /64 boundary is a bit boundary, not a byte one", firc_devsel_allows(s, &out6, NULL, NULL));
     firc_devsel_free(s);
 
     static const char *look_alike[] = {"253.0.0.0/8"};
     ASSERT_EQ(FIRC_OK, firc_devsel_compile(look_alike, 1, NULL, 0, &s));
     firc_ip_t fd = v6_fd00(1);
-    ASSERT_FALSEm("families never cross", firc_devsel_allows(s, &fd, NULL, NULL, NULL));
+    ASSERT_FALSEm("families never cross", firc_devsel_allows(s, &fd, NULL, NULL));
     firc_devsel_free(s);
     PASS();
 }
@@ -58,8 +58,8 @@ TEST a_prefix_inside_a_byte_is_masked_not_rounded(void) {
     firc_devsel_t *s = NULL;
     ASSERT_EQ(FIRC_OK, firc_devsel_compile(allow, 1, NULL, 0, &s));
     firc_ip_t in = v4(192, 168, 15, 255), out = v4(192, 168, 16, 0);
-    ASSERT(firc_devsel_allows(s, &in, NULL, NULL, NULL));
-    ASSERT_FALSE(firc_devsel_allows(s, &out, NULL, NULL, NULL));
+    ASSERT(firc_devsel_allows(s, &in, NULL, NULL));
+    ASSERT_FALSE(firc_devsel_allows(s, &out, NULL, NULL));
     firc_devsel_free(s);
     PASS();
 }
@@ -70,57 +70,30 @@ TEST deny_wins_over_allow_and_over_the_empty_allow_list(void) {
     firc_devsel_t *s = NULL;
     ASSERT_EQ(FIRC_OK, firc_devsel_compile(allow, 1, deny, 1, &s));
     firc_ip_t ok = v4(192, 168, 1, 6), no = v4(192, 168, 1, 5);
-    ASSERT(firc_devsel_allows(s, &ok, NULL, NULL, NULL));
-    ASSERT_FALSE(firc_devsel_allows(s, &no, NULL, NULL, NULL));
+    ASSERT(firc_devsel_allows(s, &ok, NULL, NULL));
+    ASSERT_FALSE(firc_devsel_allows(s, &no, NULL, NULL));
     firc_devsel_free(s);
 
     ASSERT_EQ(FIRC_OK, firc_devsel_compile(NULL, 0, deny, 1, &s));
     ASSERT_FALSE(firc_devsel_is_empty(s));
-    ASSERT(firc_devsel_allows(s, &ok, NULL, NULL, NULL));
-    ASSERT_FALSE(firc_devsel_allows(s, &no, NULL, NULL, NULL));
+    ASSERT(firc_devsel_allows(s, &ok, NULL, NULL));
+    ASSERT_FALSE(firc_devsel_allows(s, &no, NULL, NULL));
     firc_devsel_free(s);
     PASS();
 }
 
-static bool in_kids(const char *policy, const firc_ip_t *client, void *ud) {
-    (*(int *)ud)++;
-    return strcmp(policy, "Kids") == 0 && client->len == 4 && client->b[3] == 42;
-}
-
-/* Catches: a policy entry not asked of the caller's resolver, or matching without one. */
-TEST a_policy_entry_is_resolved_by_the_caller(void) {
-    static const char *allow[] = {"policy:Kids"};
+/* Catches: a policy: entry (as the old config files wrote it) accepted; it names no address and no MAC. */
+TEST a_policy_entry_is_refused_outright(void) {
     firc_devsel_t *s = NULL;
-    ASSERT_EQ(FIRC_OK, firc_devsel_compile(allow, 1, NULL, 0, &s));
-    ASSERT(firc_devsel_names_a_policy_or_mac(s));
-    int asked = 0;
-    firc_ip_t kid = v4(192, 168, 1, 42), other = v4(192, 168, 1, 43);
-    ASSERT(firc_devsel_allows(s, &kid, in_kids, NULL, &asked));
-    ASSERT_FALSE(firc_devsel_allows(s, &other, in_kids, NULL, &asked));
-    ASSERT_EQ_FMT(2, asked, "%d");
-    ASSERT_FALSEm("no resolver: a policy matches nothing", firc_devsel_allows(s, &kid, NULL, NULL, NULL));
-    firc_devsel_free(s);
-
-    static const char *plain[] = {"10.0.0.0/8"};
-    ASSERT_EQ(FIRC_OK, firc_devsel_compile(plain, 1, NULL, 0, &s));
-    ASSERT_FALSE(firc_devsel_names_a_policy_or_mac(s));
-    firc_devsel_free(s);
-    PASS();
-}
-
-/* Catches: a deny-list policy entry not resolved. */
-TEST a_policy_in_the_deny_list_is_resolved_too(void) {
-    static const char *deny[] = {"policy:Kids"};
-    firc_devsel_t *s = NULL;
-    ASSERT_EQ(FIRC_OK, firc_devsel_compile(NULL, 0, deny, 1, &s));
-    ASSERTm("a deny-only selector names a policy as much as an allow one", firc_devsel_names_a_policy_or_mac(s));
-    int asked = 0;
-    firc_ip_t kid = v4(192, 168, 1, 42), other = v4(192, 168, 1, 43);
-    ASSERT_FALSEm("the kid is out", firc_devsel_allows(s, &kid, in_kids, NULL, &asked));
-    ASSERTm("everyone else is in", firc_devsel_allows(s, &other, in_kids, NULL, &asked));
-    ASSERT_EQ_FMT(2, asked, "%d");
-    ASSERTm("no resolver: the deny protects nobody, so the kid is in", firc_devsel_allows(s, &kid, NULL, NULL, NULL));
-    firc_devsel_free(s);
+    static const char *named[] = {"policy:Kids"};
+    ASSERT_EQ(FIRC_ERR_INVAL, firc_devsel_compile(named, 1, NULL, 0, &s));
+    ASSERT(s == NULL);
+    static const char *whitespace[] = {"policy: Kids"};
+    ASSERT_EQ(FIRC_ERR_INVAL, firc_devsel_compile(whitespace, 1, NULL, 0, &s));
+    static const char *spaced[] = {"policy:Work VPN"};
+    ASSERT_EQ(FIRC_ERR_INVAL, firc_devsel_compile(spaced, 1, NULL, 0, &s));
+    static const char *in_deny[] = {"policy:Kids"};
+    ASSERT_EQ(FIRC_ERR_INVAL, firc_devsel_compile(NULL, 0, in_deny, 1, &s));
     PASS();
 }
 
@@ -130,32 +103,19 @@ TEST a_v4_mapped_entry_is_the_v4_address(void) {
     firc_devsel_t *s = NULL;
     ASSERT_EQ(FIRC_OK, firc_devsel_compile(allow, 1, NULL, 0, &s));
     firc_ip_t in = v4(10, 0, 0, 7), out = v4(10, 0, 1, 7);
-    ASSERT(firc_devsel_allows(s, &in, NULL, NULL, NULL));
-    ASSERT_FALSE(firc_devsel_allows(s, &out, NULL, NULL, NULL));
+    ASSERT(firc_devsel_allows(s, &in, NULL, NULL));
+    ASSERT_FALSE(firc_devsel_allows(s, &out, NULL, NULL));
     firc_devsel_free(s);
 
     static const char *all_v4[] = {"::ffff:0:0/96"};
     ASSERT_EQ(FIRC_OK, firc_devsel_compile(all_v4, 1, NULL, 0, &s));
-    ASSERTm("/96 is every v4 client", firc_devsel_allows(s, &out, NULL, NULL, NULL));
+    ASSERTm("/96 is every v4 client", firc_devsel_allows(s, &out, NULL, NULL));
     firc_ip_t v6 = {{0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}, 16};
-    ASSERT_FALSEm("and no v6 client", firc_devsel_allows(s, &v6, NULL, NULL, NULL));
+    ASSERT_FALSEm("and no v6 client", firc_devsel_allows(s, &v6, NULL, NULL));
     firc_devsel_free(s);
 
     static const char *dead[] = {"::ffff:1.2.3.4/95"};
     ASSERT_EQ(FIRC_ERR_INVAL, firc_devsel_compile(dead, 1, NULL, 0, &s));
-    PASS();
-}
-
-/* Catches: a policy name with whitespace around it accepted, or one with spaces inside refused. */
-TEST a_policy_name_with_whitespace_around_it_is_refused(void) {
-    firc_devsel_t *s = NULL;
-    static const char *leading[] = {"policy: Kids"};
-    ASSERT_EQ(FIRC_ERR_INVAL, firc_devsel_compile(leading, 1, NULL, 0, &s));
-    static const char *trailing[] = {"policy:Kids "};
-    ASSERT_EQ(FIRC_ERR_INVAL, firc_devsel_compile(NULL, 0, trailing, 1, &s));
-    static const char *inside[] = {"policy:Work VPN"};
-    ASSERT_EQ(FIRC_OK, firc_devsel_compile(inside, 1, NULL, 0, &s));
-    firc_devsel_free(s);
     PASS();
 }
 
@@ -181,16 +141,16 @@ TEST an_address_entry_names_the_device_at_that_address(void) {
     int asked = 0;
     firc_ip_t tv6 = {{0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5}, 16};
     firc_ip_t other6 = {{0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6}, 16};
-    ASSERT_FALSEm("the TV over v6 is the TV", firc_devsel_allows(s, &tv6, NULL, tv_device, &asked));
-    ASSERTm("another v6 host is not", firc_devsel_allows(s, &other6, NULL, tv_device, &asked));
-    ASSERTm("without a table the entry is the address alone", firc_devsel_allows(s, &tv6, NULL, NULL, NULL));
+    ASSERT_FALSEm("the TV over v6 is the TV", firc_devsel_allows(s, &tv6, tv_device, &asked));
+    ASSERTm("another v6 host is not", firc_devsel_allows(s, &other6, tv_device, &asked));
+    ASSERTm("without a table the entry is the address alone", firc_devsel_allows(s, &tv6, NULL, NULL));
     ASSERT(asked > 0);
     firc_devsel_free(s);
 
     static const char *allow[] = {"192.168.1.0/24"};
     ASSERT_EQ(FIRC_OK, firc_devsel_compile(allow, 1, NULL, 0, &s));
-    ASSERTm("the TV over v6 is inside the v4 prefix by its device", firc_devsel_allows(s, &tv6, NULL, tv_device, &asked));
-    ASSERT_FALSE(firc_devsel_allows(s, &other6, NULL, tv_device, &asked));
+    ASSERTm("the TV over v6 is inside the v4 prefix by its device", firc_devsel_allows(s, &tv6, tv_device, &asked));
+    ASSERT_FALSE(firc_devsel_allows(s, &other6, tv_device, &asked));
     firc_devsel_free(s);
     PASS();
 }
@@ -211,11 +171,11 @@ TEST a_device_with_many_addresses_is_matched_on_all_that_fit(void) {
     firc_devsel_t *s = NULL;
     ASSERT_EQ(FIRC_OK, firc_devsel_compile(NULL, 0, deny, 1, &s));
     firc_ip_t client = v4(10, 0, 0, 9);
-    ASSERT_FALSEm("denied through its 63rd other address", firc_devsel_allows(s, &client, NULL, many_device, NULL));
+    ASSERT_FALSEm("denied through its 63rd other address", firc_devsel_allows(s, &client, many_device, NULL));
     firc_devsel_free(s);
     static const char *past[] = {"fd00::40"};
     ASSERT_EQ(FIRC_OK, firc_devsel_compile(NULL, 0, past, 1, &s));
-    ASSERTm("past the buffer the entry does not reach the device", firc_devsel_allows(s, &client, NULL, many_device, NULL));
+    ASSERTm("past the buffer the entry does not reach the device", firc_devsel_allows(s, &client, many_device, NULL));
     firc_devsel_free(s);
     PASS();
 }
@@ -261,8 +221,8 @@ TEST a_mac_entry_matches_the_host_with_that_mac(void) {
     firc_devsel_t *s = NULL;
     ASSERT_EQ(FIRC_OK, firc_devsel_compile(allow, 1, NULL, 0, &s));
     firc_ip_t a4 = v4(192, 168, 1, 5), b4 = v4(192, 168, 1, 6);
-    ASSERTm("host A is in", firc_devsel_allows(s, &a4, NULL, two_hosts, NULL));
-    ASSERT_FALSEm("host B is not", firc_devsel_allows(s, &b4, NULL, two_hosts, NULL));
+    ASSERTm("host A is in", firc_devsel_allows(s, &a4, two_hosts, NULL));
+    ASSERT_FALSEm("host B is not", firc_devsel_allows(s, &b4, two_hosts, NULL));
     firc_devsel_free(s);
     PASS();
 }
@@ -273,8 +233,8 @@ TEST a_mac_entry_covers_every_address_of_its_host(void) {
     firc_devsel_t *s = NULL;
     ASSERT_EQ(FIRC_OK, firc_devsel_compile(allow, 1, NULL, 0, &s));
     firc_ip_t a6 = v6_fd00(5), other6 = v6_fd00(6);
-    ASSERTm("A over v6", firc_devsel_allows(s, &a6, NULL, two_hosts, NULL));
-    ASSERT_FALSEm("a v6 address the table does not list", firc_devsel_allows(s, &other6, NULL, two_hosts, NULL));
+    ASSERTm("A over v6", firc_devsel_allows(s, &a6, two_hosts, NULL));
+    ASSERT_FALSEm("a v6 address the table does not list", firc_devsel_allows(s, &other6, two_hosts, NULL));
     firc_devsel_free(s);
     PASS();
 }
@@ -285,16 +245,16 @@ TEST a_mac_the_table_does_not_list_matches_nobody(void) {
     firc_devsel_t *s = NULL;
     firc_ip_t a4 = v4(192, 168, 1, 5), stranger = v4(10, 0, 0, 7);
     ASSERT_EQ(FIRC_OK, firc_devsel_compile(unknown, 1, NULL, 0, &s));
-    ASSERT_FALSEm("allow: A is not that MAC", firc_devsel_allows(s, &a4, NULL, two_hosts, NULL));
-    ASSERT_FALSEm("allow: a client the table does not list either", firc_devsel_allows(s, &stranger, NULL, two_hosts, NULL));
+    ASSERT_FALSEm("allow: A is not that MAC", firc_devsel_allows(s, &a4, two_hosts, NULL));
+    ASSERT_FALSEm("allow: a client the table does not list either", firc_devsel_allows(s, &stranger, two_hosts, NULL));
     firc_devsel_free(s);
     ASSERT_EQ(FIRC_OK, firc_devsel_compile(NULL, 0, unknown, 1, &s));
-    ASSERTm("deny: A is not denied", firc_devsel_allows(s, &a4, NULL, two_hosts, NULL));
-    ASSERTm("deny: nor is a stranger", firc_devsel_allows(s, &stranger, NULL, two_hosts, NULL));
+    ASSERTm("deny: A is not denied", firc_devsel_allows(s, &a4, two_hosts, NULL));
+    ASSERTm("deny: nor is a stranger", firc_devsel_allows(s, &stranger, two_hosts, NULL));
     firc_devsel_free(s);
     static const char *known[] = {"mac:aa:bb:cc:dd:ee:01"};
     ASSERT_EQ(FIRC_OK, firc_devsel_compile(known, 1, NULL, 0, &s));
-    ASSERT_FALSEm("no table: a mac: entry matches nothing", firc_devsel_allows(s, &a4, NULL, NULL, NULL));
+    ASSERT_FALSEm("no table: a mac: entry matches nothing", firc_devsel_allows(s, &a4, NULL, NULL));
     firc_devsel_free(s);
     PASS();
 }
@@ -306,9 +266,9 @@ TEST deny_by_mac_is_checked_before_allow(void) {
     firc_devsel_t *s = NULL;
     ASSERT_EQ(FIRC_OK, firc_devsel_compile(allow, 1, deny, 1, &s));
     firc_ip_t a4 = v4(192, 168, 1, 5), a6 = v6_fd00(5), b4 = v4(192, 168, 1, 6);
-    ASSERT_FALSEm("A is denied by its MAC", firc_devsel_allows(s, &a4, NULL, two_hosts, NULL));
-    ASSERT_FALSEm("over v6 too", firc_devsel_allows(s, &a6, NULL, two_hosts, NULL));
-    ASSERTm("B is in by the prefix", firc_devsel_allows(s, &b4, NULL, two_hosts, NULL));
+    ASSERT_FALSEm("A is denied by its MAC", firc_devsel_allows(s, &a4, two_hosts, NULL));
+    ASSERT_FALSEm("over v6 too", firc_devsel_allows(s, &a6, two_hosts, NULL));
+    ASSERTm("B is in by the prefix", firc_devsel_allows(s, &b4, two_hosts, NULL));
     firc_devsel_free(s);
     PASS();
 }
@@ -333,12 +293,14 @@ TEST a_bad_entry_is_refused_and_says_why(void) {
         const char *why = firc_devsel_entry_why(bad_mac[i]);
         ASSERTm(bad_mac[i], why != NULL && strstr(why, "MAC") != NULL);
     }
-    ASSERT_STR_EQ("names no policy", firc_devsel_entry_why("policy:"));
-    ASSERT_STR_EQ("is neither an address, a prefix, policy:<name> nor mac:<address>", firc_devsel_entry_why("the-tv"));
+    ASSERT_STR_EQ("is not a MAC address (mac:aa:bb:cc:dd:ee:ff)", firc_devsel_entry_why("mac:aa:bb:cc:dd:ee"));
+    ASSERT_STR_EQ("is neither an address, a prefix nor mac:<address>", firc_devsel_entry_why("policy:"));
+    ASSERT_STR_EQ("is neither an address, a prefix nor mac:<address>", firc_devsel_entry_why("the-tv"));
     ASSERT_STR_EQ("is a v4-mapped prefix shorter than /96, which covers no client", firc_devsel_entry_why("::ffff:0.0.0.0/95"));
     ASSERT(firc_devsel_entry_why("mac:aa:bb:cc:dd:ee:ff") == NULL);
     ASSERT(firc_devsel_entry_why("mac:AA-BB-CC-DD-EE-FF") == NULL);
-    ASSERT(firc_devsel_entry_why("policy:Kids") == NULL);
+    ASSERTm("policy: names no device kind the selector knows",
+            firc_devsel_entry_why("policy:Kids") != NULL);
     ASSERT(firc_devsel_entry_why("192.168.1.0/24") == NULL);
     ASSERT(firc_devsel_entry_why(NULL) != NULL);
     PASS();
@@ -355,9 +317,9 @@ TEST a_mac_entry_is_canonicalised_in_place(void) {
     char bad[] = "mac:AA-BB-CC-DD-EE";
     firc_devsel_entry_canon(bad);
     ASSERT_STR_EQm("an invalid entry is left for the caller to refuse", "mac:AA-BB-CC-DD-EE", bad);
-    char policy[] = "policy:AA-BB";
-    firc_devsel_entry_canon(policy);
-    ASSERT_STR_EQ("policy:AA-BB", policy);
+    char addr[] = "10.0.0.1";
+    firc_devsel_entry_canon(addr);
+    ASSERT_STR_EQm("an address entry is not a MAC, so it stands as written", "10.0.0.1", addr);
     firc_mac_t m;
     ASSERT(firc_mac_parse("0a:1B:2c:3D:4e:5F", &m));
     ASSERT_EQ_FMT(0x0a, m.b[0], "%#x");
@@ -366,15 +328,15 @@ TEST a_mac_entry_is_canonicalised_in_place(void) {
 }
 
 /* Catches: a mac: selector not reported as needing the host table, or an address-only one reported. */
-TEST a_mac_entry_needs_the_table_as_a_policy_does(void) {
+TEST a_mac_entry_needs_the_table(void) {
     static const char *deny[] = {"mac:aa:bb:cc:dd:ee:01"};
     static const char *plain[] = {"10.0.0.1"};
     firc_devsel_t *s = NULL;
     ASSERT_EQ(FIRC_OK, firc_devsel_compile(NULL, 0, deny, 1, &s));
-    ASSERT(firc_devsel_names_a_policy_or_mac(s));
+    ASSERT(firc_devsel_names_a_mac(s));
     firc_devsel_free(s);
     ASSERT_EQ(FIRC_OK, firc_devsel_compile(plain, 1, NULL, 0, &s));
-    ASSERT_FALSE(firc_devsel_names_a_policy_or_mac(s));
+    ASSERT_FALSE(firc_devsel_names_a_mac(s));
     firc_devsel_free(s);
     PASS();
 }
@@ -384,10 +346,8 @@ SUITE(devices) {
     RUN_TEST(the_allow_list_admits_addresses_and_prefixes);
     RUN_TEST(a_prefix_inside_a_byte_is_masked_not_rounded);
     RUN_TEST(deny_wins_over_allow_and_over_the_empty_allow_list);
-    RUN_TEST(a_policy_entry_is_resolved_by_the_caller);
-    RUN_TEST(a_policy_in_the_deny_list_is_resolved_too);
+    RUN_TEST(a_policy_entry_is_refused_outright);
     RUN_TEST(a_v4_mapped_entry_is_the_v4_address);
-    RUN_TEST(a_policy_name_with_whitespace_around_it_is_refused);
     RUN_TEST(an_address_entry_names_the_device_at_that_address);
     RUN_TEST(a_device_with_many_addresses_is_matched_on_all_that_fit);
     RUN_TEST(an_entry_that_is_nothing_is_refused);
@@ -397,7 +357,7 @@ SUITE(devices) {
     RUN_TEST(deny_by_mac_is_checked_before_allow);
     RUN_TEST(a_bad_entry_is_refused_and_says_why);
     RUN_TEST(a_mac_entry_is_canonicalised_in_place);
-    RUN_TEST(a_mac_entry_needs_the_table_as_a_policy_does);
+    RUN_TEST(a_mac_entry_needs_the_table);
 }
 
 /* Catches: an entry's kind misreported, a mapped address not unwrapped, or a bad entry accepted. */
@@ -425,12 +385,8 @@ TEST an_entry_parses_into_what_the_answer_matches_on(void) {
     const uint8_t mac[6] = {0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff};
     ASSERT_MEM_EQ(mac, e.mac.b, 6);
 
-    static const char kids[] = "policy:Kids";
-    ASSERT_EQ(FIRC_OK, firc_devsel_entry_parse(kids, &e));
-    ASSERT_EQ(FIRC_DEVSEL_POLICY, e.kind);
-    ASSERT_EQm("the name points into the text", kids + 7, e.policy);
-    ASSERT_STR_EQ("Kids", e.policy);
-
+    ASSERT_EQm("policy: names no kind the answer matches on", FIRC_ERR_INVAL,
+               firc_devsel_entry_parse("policy:Kids", &e));
     ASSERT_EQ(FIRC_ERR_INVAL, firc_devsel_entry_parse("policy:", &e));
     ASSERT_EQ(FIRC_ERR_INVAL, firc_devsel_entry_parse("nonsense", &e));
     ASSERT_EQ(FIRC_ERR_INVAL, firc_devsel_entry_parse("mac:00:00:00:00:00:00", &e));

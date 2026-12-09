@@ -57,15 +57,12 @@ describe("Device selector entry", () => {
     strictEqual(isValidDeviceEntry("a.b.c.d"), false);
   });
 
-  it("accepts a policy name", () => {
-    strictEqual(isValidDeviceEntry("policy:Home"), true);
-    strictEqual(isValidDeviceEntry("policy:Guest network"), true);
-  });
-
-  it("refuses a policy entry the daemon would refuse", () => {
+  // The config refuses policy: entries now: the selector names addresses, prefixes and MACs only.
+  it("refuses a policy: entry the daemon would refuse", () => {
+    strictEqual(isValidDeviceEntry("policy:Home"), false);
+    strictEqual(isValidDeviceEntry("policy:Guest network"), false);
     strictEqual(isValidDeviceEntry("policy:"), false);
     strictEqual(isValidDeviceEntry("policy: Home"), false);
-    strictEqual(isValidDeviceEntry("policy:Home "), false);
   });
 
   // Catches a v4-mapped address not following the daemon, or a prefix shorter than the mapping being accepted.

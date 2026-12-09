@@ -496,13 +496,13 @@ static int64_t mono_ms(void) {
 static void spawn_restart(void *ud) {
     firc_system_ctx_t *ctx = ud;
     const char *script = ctx->init_script != NULL ? ctx->init_script : FIRC_INIT_SCRIPT;
-    firc_err_t err = firc_spawn_detached(script, "restart");
+    firc_err_t err = firc_spawn_argv(script, (char *const[]){(char *)script, (char *)"restart", (char *)"firc", NULL});
     if (err != FIRC_OK) {
-        FIRC_ERROR("restart: %s restart could not be started: %s", script, firc_err_str(err));
+        FIRC_ERROR("restart: %s restart firc could not be started: %s", script, firc_err_str(err));
         ctx->restart_started_ms = 0;
         return;
     }
-    FIRC_INFO("restart: %s restart is under way", script);
+    FIRC_INFO("restart: %s restart firc is under way", script);
 }
 
 bool firc_system_restart_under_way(firc_system_ctx_t *ctx) {

@@ -103,7 +103,7 @@ static void handle_start(firc_http_req_t *req, firc_http_res_t *res, void *ud) {
         firc_http_res_write_error(res, 503,
                                   "could not start the capture's NFLOG readers: a group would "
                                   "not bind -- another tool may be holding one, or the kernel "
-                                  "has no nfnetlink_log (on Keenetic, the kmod_ndms package) -- "
+                                  "has no nfnetlink_log (modprobe nfnetlink_log) -- "
                                   "or the event loop would not watch its socket; the daemon's "
                                   "log says which");
         return;

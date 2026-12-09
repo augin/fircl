@@ -93,7 +93,7 @@ if ! wait_for_port; then
 fi
 python3 "$DIR/http_contract/contract.py" 127.0.0.1 "$PORT" "$SOCK" > "$OUT/c.trace" 2> "$OUT/c_contract.err"
 CONTRACT_STATUS=$?
-REPORTED=$(FIRC_SOCK="$SOCK" FIRC_CONF="$SCRATCH_CONFIG" sh "$BACKEND_C_DIR/../../files/entware/_ipk/control/postinst" --report-web 2>&1)
+REPORTED=$(FIRC_SOCK="$SOCK" FIRC_CONF="$SCRATCH_CONFIG" sh "$BACKEND_C_DIR/../../files/debian/_deb/postinst" --report-web 2>&1)
 kill "$C_PID" 2>/dev/null || true
 wait "$C_PID" 2>/dev/null || true
 C_PID=

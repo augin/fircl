@@ -164,7 +164,7 @@ const OPKG_SAID =
   "Collected errors:\n * pkg_hash_check_unresolved: cannot find dependency libcurl for firc\n";
 const notLanded = (log: string) => ({
   ...upToDate,
-  result: { version: "0.3.0", opkgExit: 255, finishedAt: 1791832000, log },
+  result: { version: "0.3.0", installExit: 255, finishedAt: 1791832000, log },
 });
 
 // Catches a failed install that cannot be opened, the popover left over the dialog, a dialog without what opkg printed, or a retry offered with no newer release.
@@ -188,7 +188,7 @@ test("a failed install opens what opkg printed", async ({ page }) => {
 test("a failed install of a newer release offers it again and keeps the log", async ({ page }) => {
   const calls = await shell(page, {
     ...newer,
-    result: { version: "0.3.0", opkgExit: 255, finishedAt: 1791832000, log: OPKG_SAID },
+    result: { version: "0.3.0", installExit: 255, finishedAt: 1791832000, log: OPKG_SAID },
   });
   const status = await openPopover(page);
   await expect(status).toContainText("0.3.0 not installed, opkg exit 255");

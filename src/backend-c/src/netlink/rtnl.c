@@ -9,6 +9,7 @@
 #include <libmnl/libmnl.h>
 #include <linux/fib_rules.h>
 #include <linux/if.h>
+#include <linux/neighbour.h>
 #include <linux/rtnetlink.h>
 #include <net/if.h>
 #include <stdlib.h>
@@ -478,6 +479,10 @@ static firc_err_t dump_family(firc_rtnl_t *r, uint16_t msg_type, int family,
             struct ifaddrmsg *ifa = mnl_nlmsg_put_extra_header(nlh, sizeof(*ifa));
             memset(ifa, 0, sizeof(*ifa));
             ifa->ifa_family = (uint8_t)family;
+        } else if (msg_type == RTM_GETNEIGH) {
+            struct ndmsg *ndm = mnl_nlmsg_put_extra_header(nlh, sizeof(*ndm));
+            memset(ndm, 0, sizeof(*ndm));
+            ndm->ndm_family = (uint8_t)family;
         } else {
             struct rtmsg *rtm = mnl_nlmsg_put_extra_header(nlh, sizeof(*rtm));
             memset(rtm, 0, sizeof(*rtm));
@@ -844,6 +849,48 @@ firc_err_t firc_rtnl_iface_carries_v6(firc_rtnl_t *r, int ifindex, bool *carries
     if (err != FIRC_OK) { return err; }
     *carries = found || gatewayless;
     return FIRC_OK;
+}
+
+typedef struct neigh_ctx {
+    firc_rtnl_neigh_fn fn;
+    void *ud;
+} neigh_ctx_t;
+
+static void neigh_cb(const struct nlmsghdr *h, void *ud) {
+    neigh_ctx_t *ctx = ud;
+    if (h->nlmsg_type != RTM_NEWNEIGH || !payload_at_least(h, sizeof(struct ndmsg))) { return; }
+    const struct ndmsg *ndm = mnl_nlmsg_get_payload(h);
+    if (ndm->ndm_state == NUD_FAILED) { return; }
+    const uint8_t *addr = NULL;
+    size_t addr_len = 0;
+    const uint8_t *mac = NULL;
+    size_t mac_len = 0;
+    firc_nlattr_iter_t it;
+    const struct nlattr *a;
+    if (!firc_nlattr_iter_init_nlmsg(&it, h, sizeof(struct ndmsg))) { return; }
+    while (firc_nlattr_iter_next(&it, &a)) {
+        if (mnl_attr_get_type(a) == NDA_DST) {
+            addr = mnl_attr_get_payload(a);
+            addr_len = mnl_attr_get_payload_len(a);
+        } else if (mnl_attr_get_type(a) == NDA_LLADDR) {
+            mac = mnl_attr_get_payload(a);
+            mac_len = mnl_attr_get_payload_len(a);
+        }
+    }
+    /* An unresolved neighbour has no lladdr: there is no device behind it yet. */
+    if (addr == NULL || addr_len == 0 || mac == NULL || mac_len == 0) { return; }
+    ctx->fn(ctx->ud, ndm->ndm_family, addr, addr_len, mac, mac_len);
+}
+
+firc_err_t firc_rtnl_neigh_dump(firc_rtnl_t *r, int family, firc_rtnl_neigh_fn fn, void *ud) {
+    if (r == NULL || fn == NULL) { return FIRC_ERR_INVAL; }
+    neigh_ctx_t ctx = {fn, ud};
+    if (family == AF_UNSPEC) {
+        firc_err_t e4 = dump_family(r, RTM_GETNEIGH, AF_INET, neigh_cb, &ctx, NULL);
+        firc_err_t e6 = dump_family(r, RTM_GETNEIGH, AF_INET6, neigh_cb, &ctx, NULL);
+        return e4 != FIRC_OK ? e4 : e6;
+    }
+    return dump_family(r, RTM_GETNEIGH, family, neigh_cb, &ctx, NULL);
 }
 
 typedef struct stale_rule {

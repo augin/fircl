@@ -230,30 +230,36 @@ TEST an_sni_no_group_matches_is_not(void) {
     PASS();
 }
 
-/* A policy resolver that puts only the client .42 in the policy. */
-static bool only_42(const char *policy, const firc_ip_t *client, void *ud) {
+/* A device table that puts only the client .42 in the TV, MAC aa:bb:cc:dd:ee:ff. */
+static size_t only_42(const firc_ip_t *client, firc_ip_t *out, size_t cap, firc_mac_t *mac, void *ud) {
     int *calls = ud;
     if (calls != NULL) { (*calls)++; }
-    return strcmp(policy, "Kids") == 0 && client->len == 4 && client->b[3] == 42;
+    (void)out;
+    (void)cap;
+    if (client->len == 4 && client->b[3] == 42) {
+        static const firc_mac_t m = {{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff}};
+        *mac = m;
+    }
+    return 0;
 }
 
-TEST a_policy_in_the_selector_is_resolved_by_the_callers_resolver(void) {
-    static const gspec_t g[] = {{1, "media", "example.com", "policy:Kids"}};
+TEST a_mac_in_the_selector_is_resolved_by_the_callers_device_table(void) {
+    static const gspec_t g[] = {{1, "media", "example.com", "mac:aa:bb:cc:dd:ee:ff"}};
     rig_t r;
     ASSERT(rig_up(&r, g, 1));
-    firc_dns_pipeline_set_policy_resolver(r.p, only_42, NULL, NULL);
+    firc_dns_pipeline_set_device_resolver(r.p, only_42, NULL);
     int calls = 0;
-    r.ctx.policy = only_42;
+    r.ctx.device = only_42;
     r.ctx.ud = &calls;
     firc_ip_t real = v4(104, 21, 0, 5), kid = v4(192, 168, 1, 42), adult = v4(192, 168, 1, 43);
     firc_recall_real(r.recall, &real, "video.example.com", "01000000", 100);
 
     firc_tap_find_t f;
     ASSERT(firc_tap_judge_addr(&r.ctx, &kid, &real, &f));
-    ASSERTm("through the caller's resolver, with the caller's ud", calls > 0);
+    ASSERTm("through the caller's table, with the caller's ud", calls > 0);
     ASSERT_FALSE(firc_tap_judge_addr(&r.ctx, &adult, &real, &f));
 
-    r.ctx.policy = NULL;
+    r.ctx.device = NULL;
     ASSERT_FALSEm("with none, the entry matches nobody",
                   firc_tap_judge_addr(&r.ctx, &kid, &real, &f));
     rig_down(&r);
@@ -293,7 +299,7 @@ int main(int argc, char **argv) {
     RUN_TEST(an_sni_a_group_matches_is_a_bypass);
     RUN_TEST(an_sni_no_group_matches_is_not);
     RUN_TEST(a_flow_to_a_dns_groups_name_is_no_bypass);
-    RUN_TEST(a_policy_in_the_selector_is_resolved_by_the_callers_resolver);
+    RUN_TEST(a_mac_in_the_selector_is_resolved_by_the_callers_device_table);
     RUN_TEST(nothing_is_judged_without_a_snapshot);
     GREATEST_MAIN_END();
 }

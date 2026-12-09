@@ -786,7 +786,7 @@ firc_err_t firc_app_config_init_defaults(firc_app_config_t *c)
         firc_app_config_clear(c);
         return FIRC_ERR_NOMEM;
     }
-    c->link[0] = strdup("br0");
+    c->link[0] = strdup("eth0");
     if (c->link[0] == NULL) {
         firc_app_config_clear(c);
         return FIRC_ERR_NOMEM;

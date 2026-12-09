@@ -8,11 +8,6 @@ FIRC_VERSION ?= unattached
 FIRC_TARGET ?=
 FIRC_REVISION ?= 1
 
-ENTWARE_KN ?=
-
-# entware selects the /opt path defaults in paths.h; empty keeps the host defaults.
-PLATFORM ?=
-
 WARNINGS := -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Wformat=2 \
             -Wundef -Wstrict-prototypes -Wmissing-prototypes
 CSTD     := -std=c11
@@ -24,9 +19,7 @@ TUNVLESS_HDR := -I$(TUNVLESS_DIR)/src/proto/vless
 CFLAGS   += $(CSTD) $(OPT) $(WARNINGS) -Iinclude $(TUNVLESS_HDR) -MMD -MP \
             -D_POSIX_C_SOURCE=200809L \
             -DFIRC_VERSION=\"$(FIRC_VERSION)\" \
-            -DFIRC_TARGET=\"$(FIRC_TARGET)\" -DFIRC_REVISION=$(FIRC_REVISION) -fno-common \
-            $(if $(ENTWARE_KN),-DFIRC_ENTWARE_KN) \
-            $(if $(filter entware,$(PLATFORM)),-DFIRC_PLATFORM_ENTWARE)
+            -DFIRC_TARGET=\"$(FIRC_TARGET)\" -DFIRC_REVISION=$(FIRC_REVISION) -fno-common
 # CI passes CFLAGS_EXTRA=-Werror.
 CFLAGS_EXTRA ?=
 CFLAGS   += $(CFLAGS_EXTRA)
@@ -234,13 +227,9 @@ CFEDGE_SRCS := \
 INTERFACES_SRCS := \
     src/interfaces/ifchoose.c \
     src/interfaces/ifcheck.c \
+    src/interfaces/ifmeta.c \
     src/interfaces/ifwatch.c \
-    src/interfaces/keenetic_rci.c \
-    src/interfaces/keenetic_policy.c \
-    src/interfaces/keenetic_resolvers.c \
-    src/interfaces/opkgtun.c \
-    src/interfaces/opkgtun_io.c \
-    src/interfaces/rci_token.c \
+    src/interfaces/neighdev.c \
     src/interfaces/router_id.c
 
 LIB_SRCS := $(CORE_SRCS) $(CONFIG_SRCS) $(NETFILTER_SRCS) $(API_SRCS) $(SUBSCRIPTIONS_SRCS) \
@@ -273,7 +262,9 @@ DNSTOOL_OBJ := $(DNSTOOL_SRC:%.c=$(BUILDDIR)/%.o)
 
 PCRE2_LIB ?= -lpcre2-8
 CJSON_LIB ?= -lcjson
-DEP_LIBS := -lyaml $(PCRE2_LIB) -lmnl $(CJSON_LIB) -lm -lcurl -lz
+# -lcrypt: the system crypt_r answers yescrypt/bcrypt password hashes (crypt.c). Its reference there is
+# weak (a build without libxcrypt simply lacks those schemes), so --no-as-needed is what keeps the library.
+DEP_LIBS := -lyaml $(PCRE2_LIB) -lmnl $(CJSON_LIB) -lm -lcurl -lz -Wl,--no-as-needed -lcrypt -Wl,--as-needed
 
 TEST_SUPPORT_SRCS := tests/unit/fake_iptables.c tests/unit/fake_rtnl.c tests/unit/fake_conntrack.c tests/unit/fake_setnl.c tests/unit/fake_nflog.c tests/unit/xt_golden.c tests/unit/fake_xtables.c
 TEST_SUPPORT_OBJS := $(TEST_SUPPORT_SRCS:tests/unit/%.c=$(BUILDDIR)/tests/support/%.o)
@@ -383,13 +374,6 @@ $(BUILDDIR)/tests/test_update: tests/unit/test_update.c $(LIB_OBJS) $(TEST_SUPPO
 	$(CC) $(CFLAGS) -Itests/vendor -Itests/unit $(LDFLAGS) $(UPDATE_WRAP) -o $@ $< \
 	    $(LIB_OBJS) $(TEST_SUPPORT_OBJS) $(LDLIBS) $(DEP_LIBS)
 
-OPKGTUN_WRAP := -Wl,--wrap=pthread_create
-
-$(BUILDDIR)/tests/test_opkgtun: tests/unit/test_opkgtun.c $(LIB_OBJS) $(TEST_SUPPORT_OBJS)
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -Itests/vendor -Itests/unit $(LDFLAGS) $(OPKGTUN_WRAP) -o $@ $< \
-	    $(LIB_OBJS) $(TEST_SUPPORT_OBJS) $(LDLIBS) $(DEP_LIBS)
-
 LISTEN_WRAP := -Wl,--wrap=socket
 
 $(BUILDDIR)/tests/test_listen: tests/unit/test_listen.c $(LIB_OBJS) $(TEST_SUPPORT_OBJS)
@@ -397,7 +381,7 @@ $(BUILDDIR)/tests/test_listen: tests/unit/test_listen.c $(LIB_OBJS) $(TEST_SUPPO
 	$(CC) $(CFLAGS) -Itests/vendor -Itests/unit $(LDFLAGS) $(LISTEN_WRAP) -o $@ $< \
 	    $(LIB_OBJS) $(TEST_SUPPORT_OBJS) $(LDLIBS) $(DEP_LIBS)
 
-SYSTEM_WRAP := -Wl,--wrap=firc_app_netfilter_health,--wrap=firc_dnsstat_new,--wrap=firc_kn_get_iface_aliases,--wrap=getifaddrs,--wrap=freeifaddrs
+SYSTEM_WRAP := -Wl,--wrap=firc_app_netfilter_health,--wrap=firc_dnsstat_new,--wrap=firc_iface_metas_get,--wrap=getifaddrs,--wrap=freeifaddrs
 
 $(BUILDDIR)/tests/test_system: tests/unit/test_system.c $(LIB_OBJS) $(TEST_SUPPORT_OBJS)
 	@mkdir -p $(dir $@)
@@ -436,7 +420,7 @@ sanitize:
 	    LDFLAGS="-fsanitize=$(SAN)" test
 
 # Own build dir: TSan and ASan objects do not mix.
-TSAN_TESTS := test_cfprobe test_doh test_keenetic_policy test_keenetic_resolvers test_loop test_queue test_nfcommit test_sub_worker test_app test_update test_update_api test_settings_api test_ifcheck test_router_id test_rci_token test_opkgtun
+TSAN_TESTS := test_cfprobe test_doh test_loop test_queue test_nfcommit test_sub_worker test_app test_update test_update_api test_settings_api test_ifcheck
 TSAN_BINS := $(TSAN_TESTS:%=build/tsan/tests/%)
 tsan:
 	$(MAKE) BUILD=tsan \

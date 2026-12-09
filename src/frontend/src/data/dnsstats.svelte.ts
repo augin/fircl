@@ -99,11 +99,10 @@ export function statsDevices(hosts: NamedHost[], seen: string[]): StatsDevice[] 
     const known = h.mac ? byMac.get(h.mac) : undefined;
     if (known) {
       for (const a of addresses) if (!known.addresses.includes(a)) known.addresses.push(a);
-      if (!known.label || known.label === known.addresses[0]) known.label = h.name || known.label;
     } else {
       if (!addresses.length) continue;
       const entry = h.mac ? `mac:${h.mac}` : addresses[0];
-      const device = { key: entry, label: h.name || addresses[0], entry, addresses };
+      const device = { key: entry, label: h.mac || addresses[0], entry, addresses };
       out.push(device);
       if (h.mac) byMac.set(h.mac, device);
     }

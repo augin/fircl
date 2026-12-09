@@ -27,7 +27,6 @@ typedef struct firc_tap_ctx {
     const firc_tap_pool_t *pool;
     const firc_dns_pipeline_t *pipeline; /* NULL: nobody covered */
     const firc_recall_t *recall;         /* NULL: address path finds nothing */
-    firc_devsel_policy_fn policy;
     firc_devsel_device_fn device;
     void *ud;
 } firc_tap_ctx_t;

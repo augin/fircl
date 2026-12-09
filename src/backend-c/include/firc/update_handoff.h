@@ -23,22 +23,22 @@ firc_update_marker_t firc_update_marker_read(const char *dir, char *tag, size_t 
 
 typedef struct firc_update_result {
     char version[64];
-    int opkg_exit;
+    int install_exit;
     int64_t finished_at;
 } firc_update_result_t;
 
 /* Reads <dir>/result, exactly "<tag> <int> <epoch>\n"; false when absent or malformed. */
 bool firc_update_result_read(const char *dir, firc_update_result_t *out);
 
-/* Reads the tail of <dir>/opkg.log that fits cap, from a line start; "" and 0 when absent. */
+/* Reads the tail of <dir>/install.log that fits cap, from a line start; "" and 0 when absent. */
 size_t firc_update_log_read(const char *dir, char *buf, size_t cap);
 
 /* /proc/<pid>/stat field 22 (after the last ")"). */
 bool firc_proc_starttime(pid_t pid, uint64_t *out);
 
 /* Removes <dir>/result, writes <dir>/installing ("<tag> <epoch>\n", atomic), spawns `sh` with the fixed text and
- * argv {"firc-update", dir, opkg, ipk, tag}; on a spawn failure removes the marker and returns the error. */
-firc_err_t firc_update_handoff(const char *dir, const char *sh, const char *opkg, const char *ipk, const char *tag,
+ * argv {"firc-update", dir, installer, pkg, tag}; on a spawn failure removes the marker and returns the error. */
+firc_err_t firc_update_handoff(const char *dir, const char *sh, const char *installer, const char *pkg, const char *tag,
                                int64_t epoch);
 
 #endif

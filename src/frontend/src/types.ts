@@ -133,10 +133,6 @@ export const GroupResolverSchema = object({
 });
 export type GroupResolver = InferOutput<typeof GroupResolverSchema>;
 
-export type SystemResolvers = {
-  resolvers: { interface: string; servers: string[] }[];
-};
-
 export const BLOCK_ANSWERS = ["null", "nxdomain", "refused"] as const;
 export type BlockAnswer = (typeof BLOCK_ANSWERS)[number];
 
@@ -170,13 +166,20 @@ export const RULE_TYPES = [
   { value: "subnet6", label: "IPv6 subnet" },
 ];
 
+export type Host = {
+  mac: string;
+  ip: string;
+  ip6: string[];
+  segment?: string;
+  intercepted?: boolean;
+};
+
 export type IfaceRole = "tunnel" | "wan" | "lan" | "other";
 
 export type Interfaces = {
   interfaces: {
     id: string;
     name?: string;
-    ndmsName?: string;
     role?: IfaceRole;
   }[];
 };
@@ -226,7 +229,6 @@ export type Tunnel = {
   device: string;
   description: string;
   enable: boolean;
-  routerPolicies: boolean;
   active: number;
   by: "connection" | "site" | "site-client";
   interval: number;
@@ -270,21 +272,7 @@ export type TunnelStatus =
   | "backoff"
   | "bad_config"
   | "waiting"
-  | "uplink_down"
-  | "router";
-
-export type TunnelRouterPolicies = {
-  state: "off" | "on" | "failed";
-  error: string;
-};
-
-export type TunnelRouter = {
-  name: string;
-  state: "pending" | "ready" | "failed" | "foreign";
-  saved: boolean;
-  error: string;
-  policies?: TunnelRouterPolicies;
-};
+  | "uplink_down";
 
 export type NodeFailCode =
   | "dns"
@@ -386,7 +374,6 @@ export type TunnelState = {
   desyncKeys?: number;
   fallback?: { target: string; up: boolean };
   why?: string;
-  router?: TunnelRouter;
 };
 
 export type TunnelPreviewRow = {

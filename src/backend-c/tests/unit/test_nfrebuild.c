@@ -70,6 +70,7 @@ static void seed_foreign_rules(firc_fake_ipt_t *f) {
 static void fixture_up(fixture_t *fx) {
     memset(fx, 0, sizeof(*fx));
     firc_config_init_defaults(&fx->cfg);
+    firc_strset(&fx->cfg.app.link[0], "br0");
 
     fx->fake = firc_fake_ipt_new(FIRC_IPT_PROTO_IPV4);
     seed_foreign_rules(fx->fake);
@@ -1762,7 +1763,7 @@ static bool seed_lists(tun_rig_t *r, bool pppoe_denies) {
     const char *const *acl[] = {w_j_bridge, w_j_pppoe, w_j_guest, w_j_noif_ok};
     const size_t al[] = {4, 4, 4, 2};
     return seed(r, "@Bridge0", bridge, bl, 2) && seed(r, "@PPPoE0", pppoe, pl, 1) && seed(r, "@Guest", guest, gl, 1) &&
-           seed(r, "_NDM_ACL_IN", acl, al, 4);
+           seed(r, "_FIRC_ACL_IN", acl, al, 4);
 }
 
 static size_t returns_for(tun_rig_t *r, const char *iface) {
@@ -1869,13 +1870,13 @@ static bool seed_unreadable(tun_rig_t *r) {
         acl[i] = jw[i];
         al[i] = 4;
     }
-    return seed(r, "@PPPoE0", pppoe, pl, 1) && seed(r, "_NDM_ACL_IN", acl, al, 33);
+    return seed(r, "@PPPoE0", pppoe, pl, 1) && seed(r, "_FIRC_ACL_IN", acl, al, 33);
 }
 
 static bool seed_permitting(tun_rig_t *r) {
     const char *const *acl[] = {w_j_bridge};
     const size_t al[] = {4};
-    return seed_lists(r, false) && seed(r, "_NDM_ACL_IN", acl, al, 1);
+    return seed_lists(r, false) && seed(r, "_FIRC_ACL_IN", acl, al, 1);
 }
 
 static bool pass_through_loop(tun_rig_t *r, firc_loop_t *loop) {
@@ -1897,7 +1898,7 @@ static void loop_rig_down(tun_rig_t *r, firc_loop_t *loop) {
 
 static const char *const w_jo_guest[] = {"-o", "br1", "-j", "@Guest"};
 
-/* Catches: a pass reading _NDM_ACL_IN only, so a segment whose out list denies keeps its redirect and is missing from the report. */
+/* Catches: a pass reading _FIRC_ACL_IN only, so a segment whose out list denies keeps its redirect and is missing from the report. */
 TEST an_out_only_deny_keeps_its_segment_off_redir(void) {
     tun_rig_t r;
     firc_loop_t *loop = NULL;
@@ -1907,7 +1908,7 @@ TEST an_out_only_deny_keeps_its_segment_off_redir(void) {
     const size_t gl[] = {4};
     const char *const *acl[] = {w_jo_guest};
     const size_t al[] = {4};
-    ASSERT(seed(&r, "@Guest", guest, gl, 1) && seed(&r, "_NDM_ACL_OUT", acl, al, 1));
+    ASSERT(seed(&r, "@Guest", guest, gl, 1) && seed(&r, "_FIRC_ACL_OUT", acl, al, 1));
     ASSERT(pass_through_loop(&r, loop));
     ASSERT_EQ_FMT((size_t)1, returns_for(&r, "br1"), "%zu");
     ASSERT_EQ_FMT((size_t)1, redirects_of(&r, 1, 3603), "%zu");
@@ -1951,7 +1952,7 @@ TEST a_deny_without_an_exact_iface_says_acl(void) {
     const size_t pl[] = {4};
     const char *const *acl[] = {w_j_noif};
     const size_t al[] = {2};
-    ASSERT(seed(&r, "@PPPoE0", pppoe, pl, 1) && seed(&r, "_NDM_ACL_IN", acl, al, 1));
+    ASSERT(seed(&r, "@PPPoE0", pppoe, pl, 1) && seed(&r, "_FIRC_ACL_IN", acl, al, 1));
     ASSERT(pass_through_loop(&r, loop));
     ASSERT_EQ(FIRC_KTCP_OFF_ACL, firc_app_ktcp_off(r.app));
     ASSERT(seed_permitting(&r));
@@ -2030,7 +2031,7 @@ TEST an_unreadable_acl_stages_no_redirect(void) {
     ASSERT_EQ_FMT((size_t)1, said_since(mark, "kernel TCP cannot read the segments' access lists"), "%zu");
     const char *const *one[] = {w_j_pppoe};
     const size_t ol[] = {4};
-    ASSERT(seed(&r, "_NDM_ACL_IN", one, ol, 1));
+    ASSERT(seed(&r, "_FIRC_ACL_IN", one, ol, 1));
     ASSERT_EQ(FIRC_OK, firc_app_rebuild_netfilter(r.app, NULL));
     ASSERT_EQ(FIRC_OK, firc_app_rebuild_netfilter(r.app, NULL));
     ASSERT_EQ_FMT((size_t)1, returns_for(&r, "ppp0"), "%zu");
@@ -2052,7 +2053,7 @@ TEST a_deny_without_an_exact_iface_stages_no_redirect(void) {
     const size_t pl[] = {4};
     const char *const *acl[] = {w_j_noif};
     const size_t al[] = {2};
-    ASSERT(seed(&r, "@PPPoE0", pppoe, pl, 1) && seed(&r, "_NDM_ACL_IN", acl, al, 1));
+    ASSERT(seed(&r, "@PPPoE0", pppoe, pl, 1) && seed(&r, "_FIRC_ACL_IN", acl, al, 1));
     uint64_t mark = said_mark();
     ASSERT_EQ(FIRC_OK, firc_app_rebuild_netfilter(r.app, NULL));
     ASSERT_EQ(FIRC_OK, firc_app_rebuild_netfilter(r.app, NULL));

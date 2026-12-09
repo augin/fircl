@@ -1,5 +1,6 @@
 #include "greatest.h"
 
+#include <stdbool.h>
 #include <string.h>
 
 #include "firc/crypt.h"
@@ -48,9 +49,34 @@ TEST sha512_crypt_long_password(void) {
     PASS();
 }
 
-TEST unsupported_prefix_is_invalid(void) {
+/* Schemes firc has no implementation of go to the system crypt_r: yescrypt is the default password
+ * hash of modern distributions, bcrypt comes from htpasswd and friends. */
+static bool system_crypt_here(void) {
     char out[128];
-    ASSERT_EQ(FIRC_ERR_INVAL, firc_crypt_password("x", "$2b$10$abcdefgh", out, sizeof(out)));
+    return firc_crypt_password("hunter2", "$y$j9T$0123456789abcdef$", out, sizeof(out)) == FIRC_OK;
+}
+
+TEST yescrypt_vectors(void) {
+    if (!system_crypt_here()) { SKIPm("the system crypt knows no yescrypt"); }
+    CHECK_CALL(check("hunter2", "$y$j9T$0123456789abcdef$",
+                     "$y$j9T$0123456789abcdef$DQN.I38lwbfdW8mjDaGFF7xk0Gw3RCcU4FXXPPHlCA2"));
+    char out[128];
+    ASSERT_EQ(FIRC_OK, firc_crypt_password("wrong", "$y$j9T$0123456789abcdef$", out, sizeof(out)));
+    ASSERT(strcmp("$y$j9T$0123456789abcdef$DQN.I38lwbfdW8mjDaGFF7xk0Gw3RCcU4FXXPPHlCA2", out) != 0);
+    PASS();
+}
+
+TEST bcrypt_vectors(void) {
+    if (!system_crypt_here()) { SKIPm("the system crypt knows no bcrypt"); }
+    CHECK_CALL(check("x", "$2b$10$abcdefghijklmnopqrstuu",
+                     "$2b$10$abcdefghijklmnopqrstuu4T826PRnz0Hu6YlprUuxkZxOOj5Fw5S"));
+    PASS();
+}
+
+TEST unsupported_prefix_is_invalid(void) {
+    if (!system_crypt_here()) { SKIPm("no system crypt to judge the prefix either"); }
+    char out[128];
+    ASSERT_EQ(FIRC_ERR_INVAL, firc_crypt_password("x", "$9$notascheme", out, sizeof(out)));
     PASS();
 }
 
@@ -62,6 +88,8 @@ int main(int argc, char **argv) {
     RUN_TEST(sha256_crypt_vectors);
     RUN_TEST(sha512_crypt_vectors);
     RUN_TEST(sha512_crypt_long_password);
+    RUN_TEST(yescrypt_vectors);
+    RUN_TEST(bcrypt_vectors);
     RUN_TEST(unsupported_prefix_is_invalid);
     GREATEST_MAIN_END();
 }

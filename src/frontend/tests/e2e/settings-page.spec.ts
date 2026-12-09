@@ -248,9 +248,6 @@ const GUEST_HOST = {
   name: "Console",
   ip: "192.168.1.20",
   ip6: [],
-  active: true,
-  registered: true,
-  policy: "",
   segment: "br1",
   intercepted: false,
 };

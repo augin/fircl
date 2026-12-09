@@ -2,21 +2,17 @@
   import { hosts } from "../data/hosts.svelte";
   import { interfaces } from "../data/interfaces.svelte";
   import { t } from "../data/locale.svelte";
-  import { policies } from "../data/policies.svelte";
   import SearchClear from "./ui/SearchClear.svelte";
   import Switch from "./ui/Switch.svelte";
 
   import { ifaceTitle } from "../data/iface-choices";
   import type { DeviceSelector } from "../types";
   import {
-    flipPolicy,
     flipRow,
     foldManual,
     hasAllow,
     hostRows,
     joinSelector,
-    policyChips,
-    policyOn,
     rowState,
     selectorMode,
     setMode,
@@ -28,7 +24,7 @@
     type RowNote,
   } from "../utils/device-picker";
   import { invalidDeviceEntries } from "../utils/device-validators";
-  import { outsideLan, policyOutside } from "../utils/lan-coverage";
+  import { outsideLan } from "../utils/lan-coverage";
   import { Search, SelectOpen } from "./ui/icons";
 
   type Props = {
@@ -87,7 +83,6 @@
   });
 
   let draft = $derived<Picked>({
-    policies: picked.policies,
     macs: picked.macs,
     manual: { allow: toEntries(allowText), deny: toEntries(denyText) },
   });
@@ -95,10 +90,7 @@
   let mode = $derived<Mode>(hasAllow(folded) ? "only" : chosenMode);
   let rows = $derived(hostRows(hosts.list, folded, seededMacs));
   let visible = $derived(visibleRows(rows, query));
-  let chips = $derived(policyChips(folded, policies.list));
-  let states = $derived(
-    new Map(rows.map((r) => [r.mac, rowState(r, folded, policies.list, mode)])),
-  );
+  let states = $derived(new Map(rows.map((r) => [r.mac, rowState(r, folded, mode)])));
   let listed = $derived(rows.filter((r) => !r.unknown));
   let onCount = $derived(listed.filter((r) => states.get(r.mac)?.on).length);
   let badAllow = $derived(invalidDeviceEntries(draft.manual.allow));
@@ -124,9 +116,7 @@
   }
 
   function hostLabel(row: HostRow): string {
-    if (row.name) return `${row.name} (${row.ip || row.mac})`;
-    if (row.ip) return `${row.ip} (${row.mac})`;
-    return row.mac;
+    return row.ip ? `${row.ip} (${row.mac})` : row.mac;
   }
 
   const around = (text: string, slot: string) => {
@@ -137,25 +127,12 @@
   const segmentTitle = (id: string) =>
     ifaceTitle(interfaces.list.find((i) => i.id === id) ?? { id }).title;
 
-  const policyOf = (note: { policy: string; segment?: string }) =>
-    note.segment === undefined
-      ? note.policy
-      : t("{policy} of segment {segment}")
-          .replace("{policy}", () => note.policy)
-          .replace("{segment}", () => segmentTitle(note.segment ?? ""));
-
   function noteText(note: NonNullable<RowNote>): string {
     switch (note.kind) {
-      case "policy-off":
-        return t("off by policy {name}").replace("{name}", () => policyOf(note));
       case "manual-off":
         return t("off by a manual entry");
-      case "excluded-from":
-        return t("excluded from {name}").replace("{name}", () => policyOf(note));
       case "excluded":
         return t("excluded");
-      case "via":
-        return t("on through policy {name}").replace("{name}", () => policyOf(note));
       case "manual-on":
         return t("on through a manual entry");
     }
@@ -191,59 +168,6 @@
 </section>
 
 <section class="block">
-  <div class="label">{t("Policies")}</div>
-  {#if chips.length > 0}
-    <ul class="hosts">
-      {#each chips as chip, i (chip.id)}
-        {@const on = policyOn(chip.side, mode)}
-        {@const noteId = `devices-policy-note-${i}`}
-        {@const outside = mode === "only" && on ? policyOutside(hosts.list, chip.id) : 0}
-        {@const takenBy = chip.takenBy}
-        {@const note =
-          takenBy !== null
-            ? t("unreachable: its name is taken by the description of policy {name}").replace(
-                "{name}",
-                () => takenBy,
-              )
-            : chip.side === "deny"
-              ? t("excluded")
-              : ""}
-        <li class="host policy" class:off={!on} data-policy={chip.id}>
-          <Switch
-            bind:checked={() => on, () => apply(flipPolicy(folded, chip.id, policies.list, mode))}
-            disabled={chip.takenBy !== null}
-            aria-label={chip.label}
-            aria-describedby={[note ? noteId : "", outside > 0 ? `${noteId}-lan` : ""]
-              .filter(Boolean)
-              .join(" ") || undefined}
-          />
-          <div class="who">
-            <div class="name">{chip.label}</div>
-            {#if note}
-              <div class="note denied" id={noteId}>{note}</div>
-            {/if}
-            {#if outside > 0}
-              {@const [before, after] = around(
-                t("Devices outside LAN interfaces: {n}; domains do not work for them"),
-                "{n}",
-              )}
-              <div class="note lan" id={`${noteId}-lan`}>
-                {before}<span class="lan-mark">{outside}</span>{after}
-              </div>
-            {/if}
-          </div>
-          {#if chip.devices !== null}
-            <span class="count">{chip.devices}</span>
-          {/if}
-        </li>
-      {/each}
-    </ul>
-  {:else if policies.loaded}
-    <p class="hint">{t("This router has no policies.")}</p>
-  {/if}
-</section>
-
-<section class="block">
   <div class="label-row">
     <div class="label">{t("Devices")}</div>
     {#if listed.length > 0}
@@ -261,8 +185,8 @@
         type="search"
         class="host-search"
         bind:value={query}
-        placeholder={t("Search by name, IP or MAC")}
-        aria-label={t("Search by name, IP or MAC")}
+        placeholder={t("Search by IP or MAC")}
+        aria-label={t("Search by IP or MAC")}
         onkeydown={(e) => {
           if (e.key === "Enter") e.preventDefault();
         }}
@@ -276,7 +200,7 @@
           {@const lan = mode === "only" && st.on && outsideLan(row) && row.segment !== undefined}
           <li class="host" class:off={!st.on} data-mac={row.mac}>
             <Switch
-              bind:checked={() => st.on, () => apply(flipRow(folded, row, policies.list, mode))}
+              bind:checked={() => st.on, () => apply(flipRow(folded, row, mode))}
               disabled={st.locked}
               aria-label={hostLabel(row)}
               aria-describedby={[
@@ -286,15 +210,8 @@
                 .filter(Boolean)
                 .join(" ") || undefined}
             />
-            <span
-              class="dot"
-              class:online={row.active}
-              role="img"
-              aria-label={row.active ? t("online") : t("offline")}
-              title={row.active ? t("online") : t("offline")}
-            ></span>
             <div class="who">
-              <div class="name">{row.name || row.mac}</div>
+              <div class="name">{row.mac}</div>
               {#if st.note}
                 <div class="note" class:denied={!st.on} id={`devices-note-${row.mac}`}>
                   {noteText(st.note)}
@@ -471,12 +388,6 @@
     color: var(--green);
   }
 
-  .count {
-    color: var(--text-2);
-    font-size: 0.85em;
-    font-variant-numeric: tabular-nums;
-  }
-
   .search {
     display: flex;
     align-items: center;
@@ -516,7 +427,7 @@
 
   .host {
     display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
     column-gap: 0.6rem;
     row-gap: 0.1rem;
@@ -532,17 +443,6 @@
 
   .host.off .name {
     color: var(--text-2);
-  }
-
-  .dot {
-    width: 0.5rem;
-    height: 0.5rem;
-    border-radius: 50%;
-    background: color-mix(in srgb, var(--text-2) 45%, transparent);
-  }
-
-  .dot.online {
-    background: var(--green);
   }
 
   .who {
@@ -569,7 +469,7 @@
   }
 
   .meta {
-    grid-column: 3;
+    grid-column: 2;
     font-size: 0.75em;
     color: var(--text-2);
     font-family: var(--font-mono);
@@ -588,7 +488,7 @@
 
   @container (min-width: 520px) {
     .host {
-      grid-template-columns: auto auto minmax(0, 1fr) 8rem 9.5rem;
+      grid-template-columns: auto minmax(0, 1fr) 8rem 9.5rem;
     }
 
     .meta {
@@ -600,21 +500,17 @@
     }
 
     .ip {
-      grid-column: 4;
+      grid-column: 3;
     }
 
     .gone {
-      grid-column: 4 / 6;
+      grid-column: 3 / 5;
     }
 
     .mac {
-      grid-column: 5;
+      grid-column: 4;
       color: var(--text-2);
     }
-  }
-
-  .host.policy {
-    grid-template-columns: auto minmax(0, 1fr) auto;
   }
 
   .manual {

@@ -20,12 +20,8 @@ const {
 
 const host = (mac: string, name: string, ip: string, ip6: string[] = []) => ({
   mac,
-  name,
   ip,
   ip6,
-  active: true,
-  registered: true,
-  policy: "",
 });
 
 const echo = (s: string) => s;
@@ -49,7 +45,7 @@ describe("dnsstats devices", () => {
     assert.deepStrictEqual(devices, [
       {
         key: "mac:aa:00:00:00:00:03",
-        label: "Phone",
+        label: "aa:00:00:00:00:03",
         entry: "mac:aa:00:00:00:00:03",
         addresses: ["192.168.1.7", "fd00::7", "2001:db8::7"],
       },
@@ -62,7 +58,14 @@ describe("dnsstats devices", () => {
         ],
         devices,
       ),
-      [{ key: "mac:aa:00:00:00:00:03", label: "Phone", address: "192.168.1.7", queries: 8 }],
+      [
+        {
+          key: "mac:aa:00:00:00:00:03",
+          label: "aa:00:00:00:00:03",
+          address: "192.168.1.7",
+          queries: 8,
+        },
+      ],
     );
   });
 
@@ -74,7 +77,7 @@ describe("dnsstats devices", () => {
       devices.map((d) => [d.label, d.entry, d.addresses]),
       [
         ["192.168.1.8", "192.168.1.8", ["192.168.1.8"]],
-        ["TV", "mac:aa:00:00:00:00:01", ["192.168.1.5"]],
+        ["aa:00:00:00:00:01", "mac:aa:00:00:00:00:01", ["192.168.1.5"]],
         ["192.168.1.99", "192.168.1.99", ["192.168.1.99"]],
       ],
     );
@@ -87,7 +90,7 @@ describe("dnsstats devices", () => {
         devices,
       ).map((d) => [d.label, d.address, d.queries]),
       [
-        ["TV", "192.168.1.5", 7],
+        ["aa:00:00:00:00:01", "192.168.1.5", 7],
         ["192.168.1.99", "192.168.1.99", 2],
       ],
     );
@@ -102,7 +105,7 @@ describe("dnsstats devices", () => {
     assert.deepStrictEqual(statsDevices(hosts, ["fd00::7"]), [
       {
         key: "mac:aa:00:00:00:00:03",
-        label: "Phone",
+        label: "aa:00:00:00:00:03",
         entry: "mac:aa:00:00:00:00:03",
         addresses: ["192.168.1.7", "fd00::7"],
       },
