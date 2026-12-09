@@ -118,7 +118,12 @@ jobs:
           esac
           echo "pkg_version=$PKG_VERSION" >> "$GITHUB_OUTPUT"
           echo "pkg_revision=$PKG_REVISION" >> "$GITHUB_OUTPUT"
-          make _return_export_dynamic_env > .build/package.env
+          # One computation for the build and the verification below: a pre-release version carries the
+          # current time, and make all recomputing it would name the package differently.
+          {
+            echo "PKG_VERSION=$PKG_VERSION"
+            echo "PKG_REVISION=$PKG_REVISION"
+          } > .build/package.env
 
       - name: Set up Node.JS
         uses: actions/setup-node@v5
@@ -146,7 +151,9 @@ jobs:
             libcurl4-openssl-dev:arm64 zlib1g-dev:arm64
 
       - name: Build and package (warnings as errors)
-        run: make CFLAGS_EXTRA=-Werror ${{ steps.toolchain.outputs.make_vars }} all
+        run: |
+          . .build/package.env
+          make CFLAGS_EXTRA=-Werror PKG_VERSION="$PKG_VERSION" PKG_REVISION="$PKG_REVISION" ${{ steps.toolchain.outputs.make_vars }} all
 
       - name: Collect and verify package
         id: package_outputs

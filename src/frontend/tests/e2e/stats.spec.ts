@@ -592,7 +592,11 @@ test.describe("DNS stats", () => {
     const more = row(page, "googlevideo.com").getByRole("button", { name: "и ещё 21" });
     await more.click();
     const panel = page.locator(".more-panel");
-    await expect(panel.locator(".mp-row .dn")).toHaveText(["aa:00:00:00:00:01", "aa:00:00:00:00:03", "aa:00:00:00:00:02"]);
+    await expect(panel.locator(".mp-row .dn")).toHaveText([
+      "aa:00:00:00:00:01",
+      "aa:00:00:00:00:03",
+      "aa:00:00:00:00:02",
+    ]);
     await expect(panel.locator(".mp-q")).toHaveText(["170", "41", "10"]);
     await expect(panel.locator(".mp-rest")).toHaveText("ещё адресов, спрашивавших реже: 20");
   });

@@ -1,6 +1,8 @@
 #include "firc/crypt.h"
 
 #include <crypt.h>
+#include <dlfcn.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,9 +11,29 @@
 #include "firc/hash.h"
 
 /* The system crypt(3) knows the schemes firc does not implement itself -- yescrypt ($y$, the default
- * password hash of modern distributions) and bcrypt ($2b$) among them. Weak: a build linked where no
- * library provides crypt_r just refuses those schemes, as before. */
-#pragma weak crypt_r
+ * password hash of modern distributions) and bcrypt ($2b$) among them. It is found at run time, never
+ * at link time: a build linked against a libcrypt the target may not have (a cross toolchain, say)
+ * must still link, and a system without one simply refuses those schemes. */
+typedef char *(*crypt_r_fn)(const char *key, const char *salt, struct crypt_data *data);
+
+static pthread_once_t g_crypt_once = PTHREAD_ONCE_INIT;
+static crypt_r_fn g_crypt_r;
+
+static void find_crypt_r(void)
+{
+    void *sym = dlsym(RTLD_DEFAULT, "crypt_r"); /* musl keeps it in libc */
+    if (sym == NULL) {
+        void *handle = dlopen("libcrypt.so.1", RTLD_NOW | RTLD_LOCAL);
+        if (handle != NULL) {
+            sym = dlsym(handle, "crypt_r");
+            if (sym == NULL) {
+                dlclose(handle);
+            }
+            /* a found handle is kept open for the life of the process */
+        }
+    }
+    memcpy(&g_crypt_r, &sym, sizeof g_crypt_r); /* object to object: no cast the pedantic flags object to */
+}
 
 #define MD5_PREFIX "$1$"
 #define SHA256_PREFIX "$5$"
@@ -370,10 +392,11 @@ static firc_err_t sha_crypt(const char *password, const char *salt, const char *
 /* Any scheme firc has no implementation of, answered by the system's crypt_r; FIRC_ERR_INVAL when
  * neither knows it. */
 static firc_err_t system_crypt(const char *password, const char *salt, char *out, size_t out_len) {
-    if (crypt_r == NULL) { return FIRC_ERR_INVAL; }
+    pthread_once(&g_crypt_once, find_crypt_r);
+    if (g_crypt_r == NULL) { return FIRC_ERR_INVAL; }
     struct crypt_data data;
     memset(&data, 0, sizeof(data));
-    char *got = crypt_r(password, salt, &data);
+    char *got = g_crypt_r(password, salt, &data);
     firc_err_t err = FIRC_ERR_INVAL;
     /* crypt_r reports an unknown scheme with a string starting '*'; never with the salt echoed. */
     if (got != NULL && got[0] != '\0' && got[0] != '*') {

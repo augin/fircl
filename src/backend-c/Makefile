@@ -262,9 +262,9 @@ DNSTOOL_OBJ := $(DNSTOOL_SRC:%.c=$(BUILDDIR)/%.o)
 
 PCRE2_LIB ?= -lpcre2-8
 CJSON_LIB ?= -lcjson
-# -lcrypt: the system crypt_r answers yescrypt/bcrypt password hashes (crypt.c). Its reference there is
-# weak (a build without libxcrypt simply lacks those schemes), so --no-as-needed is what keeps the library.
-DEP_LIBS := -lyaml $(PCRE2_LIB) -lmnl $(CJSON_LIB) -lm -lcurl -lz -Wl,--no-as-needed -lcrypt -Wl,--as-needed
+# No libcrypt: crypt.c finds crypt_r (yescrypt/bcrypt hashes) with dlopen at run time, so cross
+# toolchains without libxcrypt link and systems without it refuse those schemes.
+DEP_LIBS := -lyaml $(PCRE2_LIB) -lmnl $(CJSON_LIB) -lm -lcurl -lz
 
 TEST_SUPPORT_SRCS := tests/unit/fake_iptables.c tests/unit/fake_rtnl.c tests/unit/fake_conntrack.c tests/unit/fake_setnl.c tests/unit/fake_nflog.c tests/unit/xt_golden.c tests/unit/fake_xtables.c
 TEST_SUPPORT_OBJS := $(TEST_SUPPORT_SRCS:tests/unit/%.c=$(BUILDDIR)/tests/support/%.o)

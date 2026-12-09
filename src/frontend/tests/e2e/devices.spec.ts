@@ -102,7 +102,6 @@ test.describe("Device dialog", () => {
     });
   });
 
-
   // Catches rows being reordered by the switch (selected-first) so a switched row jumps.
   test("a switched row keeps its position", async ({ page }) => {
     await stub(page, { allow: [], deny: [] });
