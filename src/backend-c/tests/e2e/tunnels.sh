@@ -394,7 +394,7 @@ check "the stored router id is 16 hex digits, mode 600" "1 600" \
 HWID=$(cat "$W/hwid" 2>/dev/null)
 # catches: the default headers or the stored id missing from the subscription request on the wire
 check "the fetch names the router to the provider" 1 \
-    "$(grep -q "headers X-HWID=$HWID X-Device-OS=KeeneticOS" "$W/www.log" && echo 1 || echo 0)"
+    "$(grep -q "headers X-HWID=$HWID X-Device-OS=Linux" "$W/www.log" && echo 1 || echo 0)"
 journal
 # catches: the subscription URL's token written to the log or the journal
 check "the log names the subscription by host, never its token" "1 0 0" \
@@ -1123,10 +1123,12 @@ wait_ev 'next attempt in 20 s"' 60
 check "starved tunvless0 enters its 20 s pause" 0 "$?"
 ip route del prohibit $CUT
 t0=$(date +%s%N)
-# the event the firmware's iflayer hook used to carry: the uplink flaps and netlink says so
+# the event the firmware's iflayer hook used to carry: the uplink flaps and netlink says so.
+# down drops the veth's address; it goes back before the tunnel is asked to try again.
 ip link set v0 down
 sleep 0.3
 ip link set v0 up
+ip addr replace $ME/24 dev v0
 until_tact "up A" 12
 r=$?
 ms=$((($(date +%s%N) - t0) / 1000000))
