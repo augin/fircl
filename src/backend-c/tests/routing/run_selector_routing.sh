@@ -163,33 +163,14 @@ ask "deny by MAC: A, not denied, goes through the tunnel" "$CA" tunnel
 ask "deny by MAC: B, denied, goes through the WAN" "$CB" wan
 
 reset
-$IPT -t mangle -A FW -m mac --mac-source 02:00:00:00:00:0a -j MARK --set-xmark 0x0ffffaad/0xffffffff
-firc policy Guests=0ffffaad allow policy:Guests
-ask "allow by policy mark alone: A, marked into it, goes through the tunnel" "$CA" tunnel
-ask "allow by policy mark alone: B, unmarked, goes through the WAN" "$CB" wan
+firc allow 10.10.9.0/24 expand 10.10.9.0/24=10.10.1.2/32
+ask "allow by an address the device holds behind the entry: A goes through the tunnel" "$CA" tunnel
+ask "allow by an address the device holds behind the entry: B goes through the WAN" "$CB" wan
 
 reset
-$IPT -t mangle -A FW -m mac --mac-source 02:00:00:00:00:0b -j MARK --set-xmark 0x0ffffaad/0xffffffff
-firc policy Guests=0ffffaad deny policy:Guests
-ask "deny by policy: A, outside it, goes through the tunnel" "$CA" tunnel
-ask "deny by policy: B, marked into it by the firmware, goes through the WAN" "$CB" wan
-
-reset
-$IPT -t mangle -A FW -m mac --mac-source 02:00:00:00:00:0b -j MARK --set-xmark 0x0ffffaad/0xffffffff
-$IPT -t mangle -A FW -m mac --mac-source 02:00:00:00:00:0b -j MARK --set-xmark 0x40010000/0x40ff0000
-firc policy Guests=0ffffaad deny policy:Guests
-ask "deny by policy after an earlier chain wrote firc's bits: A goes through the tunnel" "$CA" tunnel
-ask "deny by policy after an earlier chain wrote firc's bits: B still goes through the WAN" "$CB" wan
-
-reset
-firc policy Guests=0ffffaad segment Guests=10.10.2.0/24 deny policy:Guests
-ask "deny by policy, B unlisted on its segment and unmarked: A goes through the tunnel" "$CA" tunnel
-ask "deny by policy, B unlisted on its segment and unmarked: B goes through the WAN" "$CB" wan
-
-reset
-firc policy Guests=0ffffaad segment Guests=10.10.2.0/24 allow policy:Guests
-ask "allow by policy, B unlisted on its segment and unmarked: B goes through the tunnel" "$CB" tunnel
-ask "allow by policy, B unlisted on its segment and unmarked: A goes through the WAN" "$CA" wan
+firc deny 10.10.9.0/24 expand 10.10.9.0/24=10.10.2.2/32
+ask "deny by an address the device holds behind the entry: A goes through the tunnel" "$CA" tunnel
+ask "deny by an address the device holds behind the entry: B, denied by its other address, goes through the WAN" "$CB" wan
 
 reset
 firc subnet 9.9.9.9/32

@@ -142,43 +142,29 @@ static int do_ask(const char *ip, const char *port)
     return 0;
 }
 
+/* An entry's device holds one more address: the expansion host_addrs reports for it. */
 typedef struct {
-    const char *name;
-    uint32_t mark;
-} pol_t;
-static pol_t g_pol[8];
-static size_t g_npol;
-
-typedef struct {
-    const char *name;
-    firc_ip_t net;
+    firc_ip_t entry;
     uint8_t prefix;
-} seg_t;
-static seg_t g_seg[8];
-static size_t g_nseg;
+    firc_ip_t addr;
+} exp_t;
+static exp_t g_exp[8];
+static size_t g_nexp;
 static firc_ipv4_subnet_t g_sub[8];
 static size_t g_nsub;
 
-static firc_err_t arg_nets(const char *policy, bool deny, firc_devsel_net_fn cb, void *cb_ud, void *ud)
+static firc_err_t arg_hosts(const firc_ip_t *net, uint8_t prefix, bool deny, firc_devsel_addr_fn cb, void *cb_ud,
+                            void *ud)
 {
     (void)deny;
     (void)ud;
-    for (size_t i = 0; i < g_nseg; i++) {
-        if (strcmp(g_seg[i].name, policy) == 0) { cb(&g_seg[i].net, g_seg[i].prefix, cb_ud); }
-    }
-    return FIRC_OK;
-}
-
-static bool arg_mark(const char *policy, uint32_t *mark, void *ud)
-{
-    (void)ud;
-    for (size_t i = 0; i < g_npol; i++) {
-        if (strcmp(g_pol[i].name, policy) == 0) {
-            *mark = g_pol[i].mark;
-            return true;
+    for (size_t i = 0; i < g_nexp; i++) {
+        if (g_exp[i].prefix == prefix && firc_devsel_prefix_covers(&g_exp[i].entry, g_exp[i].prefix, net) &&
+            g_exp[i].entry.len == net->len && memcmp(g_exp[i].entry.b, net->b, net->len) == 0) {
+            cb(&g_exp[i].addr, cb_ud);
         }
     }
-    return false;
+    return FIRC_OK;
 }
 
 static int push_entry(char ***list, size_t *n, const char *text)
@@ -275,36 +261,32 @@ static int do_devchain(int argc, char **argv)
     uint32_t field = (uint32_t)strtoul(argv[2], &end, 10), mark = 0;
     if (end == argv[2] || *end != '\0' || !firc_mark_for_field(field, &mark) || (argc - 3) % 2 != 0) {
         fprintf(stderr,
-                "usage: devchain <field 1-255> [policy NAME=HEX | segment NAME=CIDR | subnet CIDR | allow ENTRY | deny ENTRY]...\n");
+                "usage: devchain <field 1-255> [expand CIDR=ADDR | subnet CIDR | allow ENTRY | deny ENTRY]...\n");
         return 64;
     }
     firc_group_t *g = firc_group_new();
     if (g == NULL) { return 3; }
     for (int i = 3; i + 1 < argc; i += 2) {
-        if (strcmp(argv[i], "policy") == 0) {
+        if (strcmp(argv[i], "expand") == 0) {
             char *eq = strchr(argv[i + 1], '=');
-            if (eq == NULL) {
-                fprintf(stderr, "devchain: policy wants NAME=HEX, got \"%s\"\n", argv[i + 1]);
-                return 64;
-            }
-            if (g_npol == sizeof(g_pol) / sizeof(g_pol[0])) {
-                fprintf(stderr, "devchain: at most %zu policies\n", sizeof(g_pol) / sizeof(g_pol[0]));
+            if (eq == NULL || g_nexp == sizeof(g_exp) / sizeof(g_exp[0])) {
+                fprintf(stderr, "devchain: expand wants CIDR=ADDR (at most %zu), got \"%s\"\n",
+                        sizeof(g_exp) / sizeof(g_exp[0]), argv[i + 1]);
                 return 64;
             }
             *eq = '\0';
-            g_pol[g_npol].name = argv[i + 1];
-            g_pol[g_npol].mark = (uint32_t)strtoul(eq + 1, NULL, 16);
-            g_npol++;
-        } else if (strcmp(argv[i], "segment") == 0) {
-            char *eq = strchr(argv[i + 1], '=');
-            if (eq == NULL || g_nseg == sizeof(g_seg) / sizeof(g_seg[0]) ||
-                !firc_ip_parse_cidr(eq + 1, &g_seg[g_nseg].net, &g_seg[g_nseg].prefix)) {
-                fprintf(stderr, "devchain: segment wants NAME=CIDR (at most %zu), got \"%s\"\n",
-                        sizeof(g_seg) / sizeof(g_seg[0]), argv[i + 1]);
+            uint8_t addr_prefix = 0;
+            bool entry_ok = firc_ip_parse_cidr(argv[i + 1], &g_exp[g_nexp].entry, &g_exp[g_nexp].prefix);
+            char with_len[64];
+            int n = snprintf(with_len, sizeof with_len, "%s%s", eq + 1,
+                             strchr(eq + 1, '/') != NULL ? "" : (strchr(eq + 1, ':') != NULL ? "/128" : "/32"));
+            *eq = '=';
+            if (!entry_ok || n < 0 || n >= (int)sizeof with_len ||
+                !firc_ip_parse_cidr(with_len, &g_exp[g_nexp].addr, &addr_prefix)) {
+                fprintf(stderr, "devchain: expand wants CIDR=ADDR, got \"%s\"\n", argv[i + 1]);
                 return 64;
             }
-            *eq = '\0';
-            g_seg[g_nseg++].name = argv[i + 1];
+            g_nexp++;
         } else if (strcmp(argv[i], "subnet") == 0) {
             if (g_nsub == sizeof(g_sub) / sizeof(g_sub[0]) || !firc_rule_parse_subnet4(argv[i + 1], &g_sub[g_nsub])) {
                 fprintf(stderr, "devchain: subnet wants CIDR (at most %zu), got \"%s\"\n",
@@ -326,7 +308,7 @@ static int do_devchain(int argc, char **argv)
         firc_group_free(g);
         return staged;
     }
-    firc_ruleset_lookup_t lk = {arg_mark, NULL, NULL, arg_nets, NULL, NULL};
+    firc_ruleset_lookup_t lk = {arg_hosts, NULL};
     firc_nf_devices_t dev;
     if (firc_ruleset_render_devices(g, &lk, &dev) != FIRC_OK) { return 3; }
 
@@ -563,7 +545,7 @@ static int do_shared(const char *client_a, const char *client_b)
         fprintf(stderr, "shared: the pipeline issued no fake address\n");
         return rc;
     }
-    firc_ruleset_lookup_t lk = {arg_mark, NULL, NULL, arg_nets, NULL, NULL};
+    firc_ruleset_lookup_t lk = {arg_hosts, NULL};
     firc_nf_devices_t dev_a, dev_b;
     uint32_t mark_a = 0, mark_b = 0;
     if (firc_ruleset_render_devices(a, &lk, &dev_a) != FIRC_OK || firc_ruleset_render_devices(b, &lk, &dev_b) != FIRC_OK ||
