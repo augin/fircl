@@ -32,11 +32,25 @@ static const char *triple(const char *s, firc_version_t *v) {
     return part(s + 1, &v->patch);
 }
 
+/* The one suffix this fork tags its builds with ("0.9.0-linux"); anything else after the triple is
+ * left for the caller, which refuses it. Returns the rest after the suffix, or s itself. */
+static const char *flavor(const char *s, firc_version_t *v) {
+    static const char mine[] = "-linux";
+    if (strncmp(s, mine, sizeof(mine) - 1) != 0) { return s; }
+    if (s[sizeof(mine) - 1] != '\0' && s[sizeof(mine) - 1] != '-') { return s; }
+    memcpy(v->flavor, mine, sizeof(mine));
+    return s + sizeof(mine) - 1;
+}
+
 bool firc_version_parse_installed(const char *s, uint32_t revision, firc_version_t *out) {
     if (s == NULL) { return false; }
     firc_version_t v = {0};
     const char *rest = triple(s, &v);
     if (rest == NULL) { return false; }
+    if (*rest != '\0' && strncmp(rest, "~git", 4) != 0) {
+        rest = flavor(rest, &v);
+        if (rest == NULL) { return false; }
+    }
     if (*rest != '\0') {
         if (strncmp(rest, "~git", 4) != 0 || rest[4] == '\0') { return false; }
         v.dev = true;
@@ -52,6 +66,10 @@ bool firc_version_parse_tag(const char *tag, firc_version_t *out) {
     const char *rest = triple(tag[0] == 'v' ? tag + 1 : tag, &v);
     if (rest == NULL) { return false; }
     v.revision = 1;
+    if (*rest != '\0' && strncmp(rest, "-rev", 4) != 0) {
+        rest = flavor(rest, &v);
+        if (rest == NULL) { return false; }
+    }
     if (*rest != '\0') {
         if (strncmp(rest, "-rev", 4) != 0) { return false; }
         rest = part(rest + 4, &v.revision);
@@ -73,12 +91,12 @@ int firc_version_cmp(const firc_version_t *a, const firc_version_t *b) {
 }
 
 void firc_version_text(const firc_version_t *v, char *buf, size_t cap) {
-    snprintf(buf, cap, "%u.%u.%u", (unsigned)v->major, (unsigned)v->minor, (unsigned)v->patch);
+    snprintf(buf, cap, "%u.%u.%u%s", (unsigned)v->major, (unsigned)v->minor, (unsigned)v->patch, v->flavor);
 }
 
 size_t firc_release_asset_name(char *buf, size_t cap, const firc_version_t *v, const char *target) {
-    int n = snprintf(buf, cap, "firc_%u.%u.%u-%u_%s.deb", (unsigned)v->major, (unsigned)v->minor,
-                     (unsigned)v->patch, (unsigned)v->revision, target);
+    int n = snprintf(buf, cap, "firc_%u.%u.%u%s-%u_%s.deb", (unsigned)v->major, (unsigned)v->minor,
+                     (unsigned)v->patch, v->flavor, (unsigned)v->revision, target);
     return n < 0 ? 0 : (size_t)n;
 }
 

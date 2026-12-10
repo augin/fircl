@@ -9,7 +9,7 @@
 #define AMD64 "amd64"
 #define HEX64 "aef6175063fc5bbcfd89200f92ad01b158edf2aae0eb43724e3b55a3eb832407"
 #define NAME030 "firc_0.3.0-1_amd64.deb"
-#define URL030 "https://github.com/hoaxisr/firc/releases/download/0.3.0/" NAME030
+#define URL030 "https://github.com/augin/fircl/releases/download/0.3.0/" NAME030
 
 static const firc_release_want_t WANT = {AMD64, FIRC_UPDATE_DOWNLOAD_PREFIX};
 
@@ -158,6 +158,34 @@ TEST a_tag_is_what_the_makefile_accepts(void) {
     PASS();
 }
 
+/* Catches: this fork's own tag form, its asset name, or a suffix leaking into the revision. */
+TEST the_linux_flavor_survives_from_the_tag_to_the_asset(void) {
+    firc_version_t v;
+    ASSERT(firc_version_parse_tag("0.9.0-linux", &v));
+    ASSERT_EQ(0u, v.major);
+    ASSERT_EQ(9u, v.minor);
+    ASSERT_EQ(0u, v.patch);
+    ASSERT_EQ(1u, v.revision);
+    ASSERT_STR_EQ("-linux", v.flavor);
+    char name[160];
+    firc_release_asset_name(name, sizeof(name), &v, AMD64);
+    ASSERT_STR_EQ("firc_0.9.0-linux-1_amd64.deb", name);
+    char text[32];
+    firc_version_text(&v, text, sizeof(text));
+    ASSERT_STR_EQ("0.9.0-linux", text);
+
+    ASSERT(firc_version_parse_tag("v0.9.0-linux-rev3", &v));
+    ASSERT_EQ(3u, v.revision);
+    ASSERT_STR_EQ("-linux", v.flavor);
+    ASSERT(firc_version_parse_installed("0.9.0-linux", 1, &v));
+    ASSERT_STR_EQ("-linux", v.flavor);
+    ASSERT_EQ(0u, v.major);
+
+    /* an unknown suffix is still refused, so only this fork's tags parse */
+    ASSERT_FALSE(firc_version_parse_tag("0.9.0-beta", &v));
+    PASS();
+}
+
 /* Catches: the asset looked up by the raw tag, or the version text built from it. */
 TEST the_asset_name_carries_the_version_without_v_and_the_revision(void) {
     firc_version_t v;
@@ -195,7 +223,7 @@ TEST the_real_0_2_0_release_is_installable_for_amd64(void) {
     ASSERT_STR_EQ("firc_0.2.0-1_amd64.deb", r.asset.name);
     ASSERT_EQ(829104u, r.asset.size);
     ASSERT_MEM_EQ(digest, r.asset.sha256, 32);
-    ASSERT_STR_EQ("https://github.com/hoaxisr/firc/releases/download/0.2.0/firc_0.2.0-1_amd64.deb",
+    ASSERT_STR_EQ("https://github.com/augin/fircl/releases/download/0.2.0/firc_0.2.0-1_amd64.deb",
                   r.asset.url);
     ASSERT_EQ(0, strncmp(r.notes, "- Туннели VLESS", strlen("- Туннели VLESS")));
     firc_release_clear(&r);
@@ -273,11 +301,11 @@ TEST a_size_of_zero_or_over_16_mib_is_refused(void) {
 
 /* Catches: a download URL taken from the answer without matching it to this release's tag and asset. */
 TEST a_download_url_off_the_release_is_refused(void) {
-    const char *bad[] = {"https://evil.org/hoaxisr/firc/releases/download/0.3.0/" NAME030,
-                         "http://github.com/hoaxisr/firc/releases/download/0.3.0/" NAME030,
-                         "https://github.com/hoaxisr/firc/releases/download/0.2.0/" NAME030,
-                         "https://github.com/hoaxisr/firc/releases/download/0.3.0/firc_0.2.0-1_amd64.deb",
-                         "https://github.com/hoaxisr/firc/releases/download/0.3.0/" NAME030 "?x=1"};
+    const char *bad[] = {"https://evil.org/augin/fircl/releases/download/0.3.0/" NAME030,
+                         "http://github.com/augin/fircl/releases/download/0.3.0/" NAME030,
+                         "https://github.com/augin/fircl/releases/download/0.2.0/" NAME030,
+                         "https://github.com/augin/fircl/releases/download/0.3.0/firc_0.2.0-1_amd64.deb",
+                         "https://github.com/augin/fircl/releases/download/0.3.0/" NAME030 "?x=1"};
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         ASSERTm(bad[i], reason_is(release("0.3.0", "false", "false",
                                           asset(NAME030, "uploaded", "\"sha256:" HEX64 "\"", "829104", bad[i])),
@@ -378,8 +406,8 @@ TEST a_body_that_is_not_a_release_is_a_protocol_error(void) {
 /* Catches: a host matched by substring, an http downgrade, a foreign port or userinfo let through. */
 TEST the_api_url_policy(void) {
     ASSERT(firc_update_api_url_ok(FIRC_UPDATE_API_URL));
-    ASSERT(firc_update_api_url_ok("https://api.github.com/repos/hoaxisr/firc/releases/latest"));
-    const char *bad[] = {"http://api.github.com/repos/hoaxisr/firc/releases/latest",
+    ASSERT(firc_update_api_url_ok("https://api.github.com/repos/augin/fircl/releases/latest"));
+    const char *bad[] = {"http://api.github.com/repos/augin/fircl/releases/latest",
                          "https://api.github.com.evil.org/",
                          "https://evil.org/?https://api.github.com/",
                          "https://api.github.com:8443/",
@@ -398,7 +426,7 @@ TEST the_api_url_policy(void) {
 
 /* Catches: a suffix match without the dot, or an http downgrade. */
 TEST the_download_url_policy(void) {
-    ASSERT(firc_update_download_url_ok("https://github.com/hoaxisr/firc/releases/download/0.2.0/x.deb"));
+    ASSERT(firc_update_download_url_ok("https://github.com/augin/fircl/releases/download/0.2.0/x.deb"));
     ASSERT(firc_update_download_url_ok(
         "https://release-assets.githubusercontent.com/github-production-release-asset/1/2?x=y"));
     ASSERT(firc_update_download_url_ok("https://objects.githubusercontent.com/x"));
@@ -411,7 +439,7 @@ TEST the_download_url_policy(void) {
                          "https://u@github.com/",
                          "https://github.com.evil.org/",
                          "https://evil.org/?https://github.com/",
-                         "http://github.com/hoaxisr/firc/releases/download/0.2.0/x.deb",
+                         "http://github.com/augin/fircl/releases/download/0.2.0/x.deb",
                          ""};
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         ASSERTm(bad[i], !firc_update_download_url_ok(bad[i]));
@@ -427,6 +455,7 @@ int main(int argc, char **argv) {
     RUN_TEST(versions_order_by_triple_then_dev_then_revision);
     RUN_TEST(an_installed_version_is_x_y_z_with_an_optional_git_suffix);
     RUN_TEST(a_tag_is_what_the_makefile_accepts);
+    RUN_TEST(the_linux_flavor_survives_from_the_tag_to_the_asset);
     RUN_TEST(the_asset_name_carries_the_version_without_v_and_the_revision);
     RUN_TEST(the_real_0_2_0_release_is_installable_for_amd64);
     RUN_TEST(a_target_without_its_asset_shows_the_version_but_cannot_install);

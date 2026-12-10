@@ -10,28 +10,30 @@
 #define FIRC_RELEASE_JSON_MAX ((size_t)256 * 1024)
 #define FIRC_RELEASE_NOTES_MAX 16384
 #define FIRC_RELEASE_ASSET_MAX ((uint64_t)16 * 1024 * 1024)
-#define FIRC_UPDATE_API_URL "https://api.github.com/repos/hoaxisr/firc/releases/latest"
-#define FIRC_UPDATE_DOWNLOAD_PREFIX "https://github.com/hoaxisr/firc/releases/download/"
+#define FIRC_UPDATE_API_URL "https://api.github.com/repos/augin/fircl/releases/latest"
+#define FIRC_UPDATE_DOWNLOAD_PREFIX "https://github.com/augin/fircl/releases/download/"
 
 typedef struct firc_version {
     uint32_t major, minor, patch;
     bool dev;
     uint32_t revision;
+    char flavor[16]; /* "-linux" on this fork's builds, "" on the upstream's; part of the asset name */
 } firc_version_t;
 
-/* "X.Y.Z" or "X.Y.Z~git<one or more chars>", each part 1-9 digits; false for anything else ("unattached"). */
+/* "X.Y.Z" with an optional flavor and "~git<one or more chars>", each part 1-9 digits; false otherwise
+ * ("unattached"). */
 bool firc_version_parse_installed(const char *s, uint32_t revision, firc_version_t *out);
 
-/* "[v]X.Y.Z[-revN]", N >= 1, revision 1 when absent; never dev. */
+/* "[v]X.Y.Z[-flavor][-revN]", N >= 1, revision 1 when absent; never dev. */
 bool firc_version_parse_tag(const char *tag, firc_version_t *out);
 
 /* triple, then a dev build below the release of its triple, then revision; <0, 0, >0. */
 int firc_version_cmp(const firc_version_t *a, const firc_version_t *b);
 
-/* "X.Y.Z" */
+/* "X.Y.Z" with the flavor */
 void firc_version_text(const firc_version_t *v, char *buf, size_t cap);
 
-/* firc_X.Y.Z-N_entware_<target>.ipk; the length snprintf would write, 0 on an encoding error */
+/* firc_X.Y.Z[-flavor]-N_<target>.deb; the length snprintf would write, 0 on an encoding error */
 size_t firc_release_asset_name(char *buf, size_t cap, const firc_version_t *v, const char *target);
 
 typedef struct firc_release {
