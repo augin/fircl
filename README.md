@@ -79,7 +79,7 @@ sudo apt update && sudo apt upgrade firc
 | arm64 | `firc_<версия>-<ревизия>_arm64.deb` |
 
 ```shell
-curl -L -O https://github.com/hoaxisr/firc/releases/download/<версия>/firc_<версия>-<ревизия>_amd64.deb
+curl -L -O https://github.com/augin/firc/releases/download/<версия>/firc_<версия>-<ревизия>_amd64.deb
 sudo apt install ./firc_<версия>-<ревизия>_amd64.deb
 ```
 
