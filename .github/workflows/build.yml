@@ -49,7 +49,14 @@ jobs:
               raise SystemExit("No build configs found")
 
           matrix = [
-              {"config": c.as_posix(), "name": c.stem, "label": c.stem}
+              {
+                  "config": c.as_posix(),
+                  "name": c.stem,
+                  "label": c.stem,
+                  # Each arch builds natively: 24.04 for amd64, its arm64 twin for arm64, so
+                  # both packages carry the runner's glibc, which Debian accepts.
+                  "runner": "ubuntu-24.04-arm" if c.stem == "arm64" else "ubuntu-24.04",
+              }
               for c in configs
           ]
 
@@ -59,9 +66,9 @@ jobs:
   build:
     name: Build packages (${{ matrix.label }})
     needs: prepare
-    # Pinned: ubuntu-latest moved to a glibc newer than Debian's, and the packages must run on
-    # Debian 12 and 13 (glibc 2.36 and 2.41). 24.04 builds against 2.39, which both accept.
-    runs-on: ubuntu-24.04
+    # Pinned per arch: ubuntu-latest moved to a glibc newer than Debian's, and the packages must
+    # run on Debian 12 and 13 (glibc 2.36 and 2.41). 24.04 builds against 2.39, which both accept.
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: write
     strategy:
@@ -89,8 +96,8 @@ jobs:
               echo "interp=/lib64/ld-linux-x86-64.so.2" >> "$GITHUB_OUTPUT"
               ;;
             arm64)
-              # Cross build; the arm64 libraries come from the ports mirror (see the step below).
-              echo "make_vars=CROSS_COMPILE=aarch64-linux-gnu- WITH_DEPS=1" >> "$GITHUB_OUTPUT"
+              # Native build on the arm64 runner; the ELF check still pins the result.
+              echo "make_vars=" >> "$GITHUB_OUTPUT"
               echo "elf_machine=AArch64" >> "$GITHUB_OUTPUT"
               echo "interp=/lib/ld-linux-aarch64.so.1" >> "$GITHUB_OUTPUT"
               ;;
@@ -137,22 +144,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential libyaml-dev libpcre2-dev libmnl-dev libcjson-dev libcurl4-openssl-dev zlib1g-dev
-
-      - name: Install build dependencies (arm64 cross)
-        if: steps.toolchain.outputs.make_vars != ''
-        run: |
-          set -eu
-          # The runner's own mirrors carry amd64 only; arm64 comes from the ports mirror.
-          sudo dpkg --add-architecture arm64
-          . /etc/os-release
-          echo "deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports ${VERSION_CODENAME} main universe" \
-            | sudo tee /etc/apt/sources.list.d/arm64-ports.list
-          # Suites the image lists but that carry no arm64 index 404; apt still updates the rest,
-          # and the install below fails loudly if the ports mirror itself was unreachable.
-          sudo apt-get update || true
-          sudo apt-get install -y gcc-aarch64-linux-gnu \
-            libyaml-dev:arm64 libpcre2-dev:arm64 libmnl-dev:arm64 libcjson-dev:arm64 \
-            libcurl4-openssl-dev:arm64 zlib1g-dev:arm64
 
       - name: Build and package (warnings as errors)
         run: |
