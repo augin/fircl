@@ -911,6 +911,25 @@ void firc_system_close(firc_system_ctx_t *ctx) {
     }
 }
 
+/* "the tables changed out there": re-reads the access lists and recommits at once. Any script or
+ * hook -- netfilter-persistent, an admin's own -- can tell the daemon so; nothing else notices a
+ * foreign chain's change by itself. */
+static void handle_netfilter_hook(firc_http_req_t *req, firc_http_res_t *res, void *ud) {
+    firc_system_ctx_t *ctx = ud;
+    size_t body_len;
+    const uint8_t *body = firc_http_req_body(req, &body_len);
+    cJSON *json = body_len > 0 ? cJSON_ParseWithLength((const char *)body, body_len) : NULL;
+    if (json != NULL) {
+        cJSON *type_j = cJSON_GetObjectItemCaseSensitive(json, "type");
+        cJSON *table_j = cJSON_GetObjectItemCaseSensitive(json, "table");
+        FIRC_DEBUG("netfilter hook: type=%s table=%s", cJSON_IsString(type_j) ? type_j->valuestring : "",
+                   cJSON_IsString(table_j) ? table_j->valuestring : "");
+        cJSON_Delete(json);
+    }
+    (void)firc_app_force_commit_iptables(ctx->app);
+    firc_http_res_write(res, 200, NULL, NULL, 0);
+}
+
 static void handle_save_config(firc_http_req_t *req, firc_http_res_t *res, void *ud) {
     (void)req;
     firc_system_ctx_t *ctx = ud;
@@ -1488,6 +1507,7 @@ firc_err_t firc_system_dnsstats_start(firc_system_ctx_t *ctx) {
 }
 
 void firc_system_register_routes(firc_httpd_t *h, firc_system_ctx_t *ctx) {
+    must_route(h, "POST", "/api/v1/system/hooks/netfilter", handle_netfilter_hook, ctx);
     must_route(h, "GET", "/api/v1/system/interfaces", handle_list_interfaces, ctx);
     must_route(h, "GET", "/api/v1/system/events", handle_events, ctx);
     must_route(h, "GET", "/api/v1/system/dnsstats", handle_dnsstats, ctx);

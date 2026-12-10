@@ -762,7 +762,7 @@ check "an unmapped fake address in G0's chunk is reset within 1 s ($r)" "reset y
     "${r%% *} $([ "${r##* }" -lt 1000 ] && echo yes || echo no)"
 
 hook() { curl -s --unix-socket "$SOCK" -X POST -H 'Content-Type: application/json' \
-    -d '{"type":"iptables","table":"filter"}' http://firc/api/v1/system/hooks/netfilterd >/dev/null; }
+    -d '{"type":"iptables","table":"filter"}' http://firc/api/v1/system/hooks/netfilter >/dev/null; }
 wait_nat() {
     i=0
     while [ $i -lt 50 ]; do
@@ -801,10 +801,10 @@ check "the card's rate counts a redirected 1 MB download ($GOT bytes)" "data 104
 
 iptables-legacy -t filter -N @Seg
 iptables-legacy -t filter -A @Seg -d $REAL/32 -j DROP
-iptables-legacy -t filter -N _NDM_ACL_IN
-iptables-legacy -t filter -A _NDM_ACL_IN -i v2 -j @Seg
-iptables-legacy -t filter -I INPUT 1 -j _NDM_ACL_IN
-iptables-legacy -t filter -I FORWARD 1 -j _NDM_ACL_IN
+iptables-legacy -t filter -N _FIRC_ACL_IN
+iptables-legacy -t filter -A _FIRC_ACL_IN -i v2 -j @Seg
+iptables-legacy -t filter -I INPUT 1 -j _FIRC_ACL_IN
+iptables-legacy -t filter -I FORWARD 1 -j _FIRC_ACL_IN
 hook
 wait_nat "$RET" 1
 w=$?
@@ -820,7 +820,7 @@ RXD=$(($(rx tunvless0) - RX0))
 # catches: a skipped segment's TCP lost instead of taking the TUN path
 check "an allowed address on the skipped segment downloads over the TUN" "data 1048576 yes" \
     "$r $([ "$RXD" -ge 1048576 ] && echo yes || echo "no ($RXD)")"
-iptables-legacy -t filter -D _NDM_ACL_IN -i v2 -j @Seg
+iptables-legacy -t filter -D _FIRC_ACL_IN -i v2 -j @Seg
 hook
 wait_nat "$RET" 0
 w=$?
@@ -830,15 +830,15 @@ RXD=$(($(rx tunvless0) - RX0))
 # catches: the RETURN kept after the deny went, so the segment never gets the redirect back
 check "with the deny gone the segment is redirected again" "0 0 data 1048576 yes" \
     "$w $(nat | grep -cxF -- "$RET") $r $([ "$RXD" -lt 65536 ] && echo yes || echo "no ($RXD)")"
-iptables-legacy -t filter -D INPUT -j _NDM_ACL_IN
-iptables-legacy -t filter -D FORWARD -j _NDM_ACL_IN
-iptables-legacy -t filter -X _NDM_ACL_IN
+iptables-legacy -t filter -D INPUT -j _FIRC_ACL_IN
+iptables-legacy -t filter -D FORWARD -j _FIRC_ACL_IN
+iptables-legacy -t filter -X _FIRC_ACL_IN
 iptables-legacy -t filter -N @SegO
 iptables-legacy -t filter -A @SegO -s $REAL/32 -j DROP
-iptables-legacy -t filter -N _NDM_ACL_OUT
-iptables-legacy -t filter -A _NDM_ACL_OUT -o v2 -j @SegO
-iptables-legacy -t filter -I FORWARD 1 -j _NDM_ACL_OUT
-iptables-legacy -t filter -I OUTPUT 1 -j _NDM_ACL_OUT
+iptables-legacy -t filter -N _FIRC_ACL_OUT
+iptables-legacy -t filter -A _FIRC_ACL_OUT -o v2 -j @SegO
+iptables-legacy -t filter -I FORWARD 1 -j _FIRC_ACL_OUT
+iptables-legacy -t filter -I OUTPUT 1 -j _FIRC_ACL_OUT
 hook
 wait_nat "$RET" 1
 w=$?
@@ -846,10 +846,10 @@ r=$(LX python3 "$KT" conn "$F" 80 3 | cut -d' ' -f1)
 # catches: an out list left unread, so the redirected replies leave with the router's source and pass the deny
 check "a denying out list on v2 keeps v2 off the redirect and its denied source fails" "0 v2 timeout" \
     "$w $(tstate tunvless0 tcpSkipped | tr -d "[]' ") $r"
-iptables-legacy -t filter -D FORWARD -j _NDM_ACL_OUT
-iptables-legacy -t filter -D OUTPUT -j _NDM_ACL_OUT
-iptables-legacy -t filter -F _NDM_ACL_OUT
-iptables-legacy -t filter -X _NDM_ACL_OUT
+iptables-legacy -t filter -D FORWARD -j _FIRC_ACL_OUT
+iptables-legacy -t filter -D OUTPUT -j _FIRC_ACL_OUT
+iptables-legacy -t filter -F _FIRC_ACL_OUT
+iptables-legacy -t filter -X _FIRC_ACL_OUT
 iptables-legacy -t filter -F @SegO
 iptables-legacy -t filter -X @SegO
 iptables-legacy -t filter -F @Seg
@@ -1123,8 +1123,10 @@ wait_ev 'next attempt in 20 s"' 60
 check "starved tunvless0 enters its 20 s pause" 0 "$?"
 ip route del prohibit $CUT
 t0=$(date +%s%N)
-curl -s --unix-socket "$SOCK" -X POST -H 'Content-Type: application/json' \
-    -d '{"iface":"v0","layer":"ipv4","level":"running"}' http://firc/api/v1/system/hooks/iflayer >/dev/null
+# the event the firmware's iflayer hook used to carry: the uplink flaps and netlink says so
+ip link set v0 down
+sleep 0.3
+ip link set v0 up
 until_tact "up A" 12
 r=$?
 ms=$((($(date +%s%N) - t0) / 1000000))

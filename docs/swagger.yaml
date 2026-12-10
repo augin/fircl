@@ -3713,6 +3713,30 @@ paths:
       summary: 'Install a newer release'
       tags:
       - config
+  /api/v1/system/hooks/netfilter:
+    post:
+      consumes:
+      - application/json
+      description: >-
+        The tables changed out there -- a foreign chain was added, removed or
+        rewritten (netfilter-persistent, an admin's own script). firc re-reads
+        the access lists and recommits at once. The body is ignored; a daemon
+        notices no foreign change by itself.
+      parameters:
+      - description: 'Request body; any JSON, ignored'
+        in: body
+        name: json
+        required: false
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+      summary: 'The tables changed; recommit now'
+      tags:
+      - hooks
   /api/v1/system/hosts:
     get:
       description: >-
