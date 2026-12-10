@@ -59,7 +59,9 @@ jobs:
   build:
     name: Build packages (${{ matrix.label }})
     needs: prepare
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest moved to a glibc newer than Debian's, and the packages must run on
+    # Debian 12 and 13 (glibc 2.36 and 2.41). 24.04 builds against 2.39, which both accept.
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     strategy:
