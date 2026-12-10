@@ -92,7 +92,7 @@ firc_err_t firc_neighdev_refresh(firc_neighdev_t *d, firc_rtnl_t *rtnl, bool *ch
         free(c.v);
         return err != FIRC_OK ? err : FIRC_ERR_NOMEM;
     }
-    qsort(c.v, c.n, sizeof(*c.v), entry_cmp);
+    if (c.n > 1) { qsort(c.v, c.n, sizeof(*c.v), entry_cmp); }
     pthread_mutex_lock(&d->mu);
     bool moved = !table_equal(d->v, d->n, c.v, c.n);
     free(d->v);
@@ -112,7 +112,7 @@ firc_err_t firc_neighdev_load(firc_neighdev_t *d, const firc_ip_t *addrs, const 
         v[i].ip = addrs[i];
         v[i].mac = macs[i];
     }
-    qsort(v, n, sizeof(*v), entry_cmp);
+    if (n > 1) { qsort(v, n, sizeof(*v), entry_cmp); }
     pthread_mutex_lock(&d->mu);
     free(d->v);
     d->v = v;
