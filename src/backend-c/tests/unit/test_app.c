@@ -654,12 +654,13 @@ TEST a_finished_capture_is_kept_as_last(void) {
     firc_group_t *g = make_group("media", true);
     firc_group_add_rule(g, make_rule());
     ASSERT_EQ(FIRC_OK, firc_app_add_group(l.app, g));
+    /* The summary counts the missing-interface line, and the capture copies the link at its start:
+     * a name no runner has keeps the count honest. */
+    free(l.cfg.app.link[0]);
+    l.cfg.app.link[0] = strdup("nocapif0");
     ASSERT_EQ(FIRC_OK, firc_app_capture_start(l.app, 1000, NULL));
     ASSERT(send_hello(k_client, k_real, "example.com"));
     ASSERT(run_loop_for(loop, 300));
-    /* The summary counts the missing-interface line; a name no runner has keeps the count honest. */
-    free(l.cfg.app.link[0]);
-    l.cfg.app.link[0] = strdup("nocapif0");
     g_now_ms += 7000;
     ASSERT_EQ(FIRC_OK, firc_app_capture_stop(l.app, NULL));
 
