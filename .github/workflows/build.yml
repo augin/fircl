@@ -147,7 +147,9 @@ jobs:
           . /etc/os-release
           echo "deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports ${VERSION_CODENAME} main universe" \
             | sudo tee /etc/apt/sources.list.d/arm64-ports.list
-          sudo apt-get update
+          # Suites the image lists but that carry no arm64 index 404; apt still updates the rest,
+          # and the install below fails loudly if the ports mirror itself was unreachable.
+          sudo apt-get update || true
           sudo apt-get install -y gcc-aarch64-linux-gnu \
             libyaml-dev:arm64 libpcre2-dev:arm64 libmnl-dev:arm64 libcjson-dev:arm64 \
             libcurl4-openssl-dev:arm64 zlib1g-dev:arm64
