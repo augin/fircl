@@ -1124,11 +1124,13 @@ check "starved tunvless0 enters its 20 s pause" 0 "$?"
 ip route del prohibit $CUT
 t0=$(date +%s%N)
 # the event the firmware's iflayer hook used to carry: the uplink flaps and netlink says so.
-# down drops the veth's address; it goes back before the tunnel is asked to try again.
+# down drops the veth's address AND the default route through it; both go back before the
+# tunnel is asked to try again, or it restarts into a link with nowhere to go.
 ip link set v0 down
 sleep 0.3
 ip link set v0 up
 ip addr replace $ME/24 dev v0
+ip route replace default via $GW dev v0
 until_tact "up A" 12
 r=$?
 ms=$((($(date +%s%N) - t0) / 1000000))
