@@ -52,7 +52,7 @@ const makeListGroup = (
       id: LID,
       url,
       interval: 86400,
-      lastUpdate: 1700000000,
+      lastUpdate: Date.parse("2023-11-14T10:00:00Z") / 1000,
       sync: { state: "idle", error: "", lastCheck: 1800000000 },
       rules: listRules,
     },

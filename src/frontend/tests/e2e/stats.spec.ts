@@ -442,7 +442,7 @@ test.describe("DNS stats", () => {
       "true",
     );
     await expect(pop.locator(".bp-line")).toHaveText("в группу «Ads»");
-    await pop.getByRole("radio", { name: "только для Phone" }).click();
+    await pop.getByRole("radio", { name: "только для aa:00:00:00:00:03" }).click();
     await expect(pop.locator(".bp-line")).toHaveText("в группу «Kids block»");
     await pop.getByRole("button", { name: "Добавить" }).click();
     await expect(row(page, "googlevideo.com").locator(".already")).toHaveText("в «Kids block»");
@@ -454,13 +454,13 @@ test.describe("DNS stats", () => {
 
     await pickDevice(page, "aa:00:00:00:00:02");
     pop = await openBlock(page, "github.com");
-    await pop.getByRole("radio", { name: "только для Desktop" }).click();
+    await pop.getByRole("radio", { name: "только для aa:00:00:00:00:02" }).click();
     await expect(pop.locator(".bp-line")).toHaveText(
-      "будет создана группа «Блокировка · Desktop» (0.0.0.0)",
+      "будет создана группа «Блокировка · aa:00:00:00:00:02» (0.0.0.0)",
     );
     await pop.getByRole("button", { name: "Добавить" }).click();
     await expect(row(page, "github.com").locator(".already")).toHaveText(
-      "в «Блокировка · Desktop»",
+      "в «Блокировка · aa:00:00:00:00:02»",
     );
 
     await pickDevice(page, "192.168.1.8");
@@ -476,7 +476,7 @@ test.describe("DNS stats", () => {
       groups.map((g: any) => [g.name, g.devices.allow, g.rules.map((r: any) => r.rule)]),
     ).toEqual([
       ["Блокировка · 192.168.1.8", ["192.168.1.8"], ["low.example.org"]],
-      ["Блокировка · Desktop", ["mac:aa:00:00:00:00:02"], ["github.com"]],
+      ["Блокировка · aa:00:00:00:00:02", ["mac:aa:00:00:00:00:02"], ["github.com"]],
       ["Ads", [], ["doubleclick.net"]],
       ["Kids block", ["mac:aa:00:00:00:00:03"], ["googlevideo.com"]],
     ]);

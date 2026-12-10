@@ -247,7 +247,7 @@ test("the tab lists each candidate with its reason, failures and device name", a
   await expect(rows).toHaveCount(4);
   const first = rows.filter({ hasText: "rutracker.org" });
   await expect(first).toContainText("no answer to ClientHello");
-  await expect(first).toContainText("iPad");
+  await expect(first).toContainText("aa:00:00:00:00:51");
   await expect(first).toContainText("192.168.1.51");
   await expect(rows.filter({ hasText: "linkedin.com" })).toContainText(
     "reset before the server answered",
@@ -283,7 +283,7 @@ test("bypass addresses show as a table", async ({ page }) => {
   await expect(rows.nth(0)).toContainText("chat.openai.com");
   await expect(rows.nth(0)).toContainText("tcp/443");
   await expect(rows.nth(0)).toContainText("PTR: —");
-  await expect(rows.nth(0)).toContainText("Living room TV");
+  await expect(rows.nth(0)).toContainText("aa:00:00:00:00:05");
   await expect(rows.nth(1)).toContainText("34.107.243.93");
   await expect(rows.nth(1)).toContainText("PTR: 93.243.107.34.bc.googleusercontent.com");
   await expect(rows.nth(2)).toContainText("PTR: …");
@@ -601,7 +601,7 @@ test("at 390 px each candidate is a card without the column header", async ({ pa
   await expect(page.locator(".head").last()).toBeHidden();
   const addr = page.locator("[data-address]").first();
   await expect(addr.locator(".devs")).toBeHidden();
-  await expect(addr.locator(".meta")).toHaveText("tcp/443 · 4 failures · Living room TV");
+  await expect(addr.locator(".meta")).toHaveText("tcp/443 · 4 failures · aa:00:00:00:00:05");
   expect((await addr.boundingBox())!.width).toBeLessThanOrEqual(390);
   const row = page.locator("[data-domain]", { hasText: "rutracker.org" });
   await expect(row.locator(".meta")).toBeVisible();

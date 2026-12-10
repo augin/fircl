@@ -108,7 +108,7 @@ test.describe("Device dialog", () => {
     await groupsPage.goto();
     await openDevices(page);
     const before = await macOrder(page);
-    expect(before).toEqual(["aa:00:00:00:00:03", "aa:00:00:00:00:01", "aa:00:00:00:00:02"]);
+    expect(before).toEqual(["aa:00:00:00:00:01", "aa:00:00:00:00:02", "aa:00:00:00:00:03"]);
     await switchOf(page, "01").click();
     await expect(row(page, "01").locator(".note")).toHaveText("excluded");
     expect(await macOrder(page)).toEqual(before);

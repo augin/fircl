@@ -160,19 +160,19 @@ test("a development build links all releases", async ({ page }) => {
   );
 });
 
-const OPKG_SAID =
+const DPKG_SAID =
   "Collected errors:\n * pkg_hash_check_unresolved: cannot find dependency libcurl for firc\n";
 const notLanded = (log: string) => ({
   ...upToDate,
   result: { version: "0.3.0", installExit: 255, finishedAt: 1791832000, log },
 });
 
-// Catches a failed install that cannot be opened, the popover left over the dialog, a dialog without what opkg printed, or a retry offered with no newer release.
-test("a failed install opens what opkg printed", async ({ page }) => {
-  await shell(page, notLanded(OPKG_SAID));
+// Catches a failed install that cannot be opened, the popover left over the dialog, a dialog without what dpkg printed, or a retry offered with no newer release.
+test("a failed install opens what dpkg printed", async ({ page }) => {
+  await shell(page, notLanded(DPKG_SAID));
   await expect(page.getByTestId("update-dot")).toHaveAttribute("data-tone", "failed");
   const status = await openPopover(page);
-  await expect(status).toContainText("0.3.0 not installed, opkg exit 255");
+  await expect(status).toContainText("0.3.0 not installed, dpkg exit 255");
   await expect(status).not.toContainText("logread");
   await expect(page.getByTestId("update-check")).toBeVisible();
   await expect(page.getByTestId("update-retry")).toHaveCount(0);
@@ -180,22 +180,22 @@ test("a failed install opens what opkg printed", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: "Why 0.3.0 did not install" });
   await expect(dialog).toBeVisible();
   await expect(page.locator(".update-popover")).toHaveCount(0);
-  await expect(dialog).toContainText("opkg exit 255; firc 0.2.0 is still running.");
-  expect(await dialog.getByTestId("update-log").textContent()).toBe(OPKG_SAID);
+  await expect(dialog).toContainText("dpkg exit 255; firc 0.2.0 is still running.");
+  expect(await dialog.getByTestId("update-log").textContent()).toBe(DPKG_SAID);
 });
 
-// Catches a failed install of a release still offered that cannot be retried, or the opkg log lost behind the retry.
+// Catches a failed install of a release still offered that cannot be retried, or the dpkg log lost behind the retry.
 test("a failed install of a newer release offers it again and keeps the log", async ({ page }) => {
   const calls = await shell(page, {
     ...newer,
-    result: { version: "0.3.0", installExit: 255, finishedAt: 1791832000, log: OPKG_SAID },
+    result: { version: "0.3.0", installExit: 255, finishedAt: 1791832000, log: DPKG_SAID },
   });
   const status = await openPopover(page);
-  await expect(status).toContainText("0.3.0 not installed, opkg exit 255");
+  await expect(status).toContainText("0.3.0 not installed, dpkg exit 255");
   await expect(page.getByTestId("update-retry")).toHaveText("Install 0.3.0");
   await status.click();
   const dialog = page.getByRole("dialog", { name: "Why 0.3.0 did not install" });
-  expect(await dialog.getByTestId("update-log").textContent()).toBe(OPKG_SAID);
+  expect(await dialog.getByTestId("update-log").textContent()).toBe(DPKG_SAID);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await openPopover(page);
@@ -205,11 +205,11 @@ test("a failed install of a newer release offers it again and keeps the log", as
 });
 
 // Catches an empty log shown as a blank box instead of saying opkg printed nothing.
-test("a failed install whose opkg printed nothing says so", async ({ page }) => {
+test("a failed install whose dpkg printed nothing says so", async ({ page }) => {
   await shell(page, notLanded(""));
   const status = await openPopover(page);
   await status.click();
   const dialog = page.getByRole("dialog", { name: "Why 0.3.0 did not install" });
-  await expect(dialog).toContainText("opkg printed nothing.");
+  await expect(dialog).toContainText("dpkg printed nothing.");
   await expect(dialog.getByTestId("update-log")).toHaveCount(0);
 });

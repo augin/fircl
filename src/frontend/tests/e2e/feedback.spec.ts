@@ -58,9 +58,11 @@ test.describe("Feedback Components", () => {
 
   // Catches a toast that can only wait out its timer: a tap, a sideways or an upward swipe must take it away, a short drag must not.
   test("a toast goes away on a tap or a swipe", async ({ page }) => {
-    await page.clock.install({ time: new Date("2026-06-01T12:00:00Z") });
+    await page.clock.install({ time: new Date("2027-06-01T12:00:00Z") });
     await groupsPage.goto();
-    await page.clock.pauseAt(new Date("2026-06-01T12:00:01Z"));
+    // The clock ticks in real time while the page loads; pause well past the load, the toast's own
+    // timers start from the pause and the test drives them with runFor.
+    await page.clock.pauseAt(new Date("2027-06-01T12:01:00Z"));
     const show = (content: string) =>
       page.evaluate(
         (c) => dispatchEvent(new CustomEvent("toast", { detail: { content: c, type: "info" } })),

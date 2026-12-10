@@ -86,18 +86,18 @@ test.describe("A group's DNS", () => {
     expect("resolver" in saved[2].groups[0]).toBe(false);
   });
 
-  // Catches the auto line missing the interface's servers, or suggestions missing the firmware's.
-  test("the auto line shows the firmware's servers and the field suggests them", async ({
+  // Catches the auto line missing the common-upstream wording, or the suggestions missing the well-known resolvers.
+  test("the auto line says the common upstream and the field suggests the well-known resolvers", async ({
     page,
   }) => {
     await setup(page);
     await page.locator('[data-value="Add Group"] button').click();
     const dialog = page.getByRole("dialog");
-    await expect(dialog.locator(".dns-effective")).toHaveText("9.9.9.9, 1.0.0.1");
+    await expect(dialog.locator(".dns-effective")).toHaveText("common upstream");
     await chooseDns(page, "Through the tunnel — own server");
     const options = dialog.locator("#gd-dns-servers option");
-    await expect(options).toHaveCount(4);
-    for (const s of ["9.9.9.9", "1.0.0.1", "1.1.1.1", "8.8.8.8"]) {
+    await expect(options).toHaveCount(3);
+    for (const s of ["1.1.1.1", "8.8.8.8", "9.9.9.9"]) {
       await expect(dialog.locator(`#gd-dns-servers option[value="${s}"]`)).toHaveCount(1);
     }
     await expect(dialog).toContainText("a DNS server on the local network will not work");
@@ -322,10 +322,8 @@ test.describe("A group's DNS", () => {
     await expect(reopened.locator(".dns-server-error")).toContainText("inside firc's address pool");
   });
 
-  // Catches the "auto" wording falling back to the firmware list instead of group.resolver.
-  test("an auto group trusts the daemon's resolver over a firmware list that still has servers", async ({
-    page,
-  }) => {
+  // Catches the "auto" wording claiming servers the group does not have.
+  test("an auto group with no servers of its own says the common upstream", async ({ page }) => {
     await setup(page, [
       existing({ tunnel: true, server: "" }, { source: "firmware", servers: [], health: CALM }),
     ]);
@@ -333,9 +331,7 @@ test.describe("A group's DNS", () => {
 
     await page.getByRole("button", { name: "Group Settings" }).first().click();
     const dialog = page.getByRole("dialog");
-    await expect(dialog.locator(".dns-effective")).toHaveText(
-      "the firmware has no DNS for this interface — common upstream",
-    );
+    await expect(dialog.locator(".dns-effective")).toHaveText("common upstream");
   });
   // Catches the DNS tag shrinking to a sliver, or a long name pushing it out.
   test("a plain group's DNS tag is not clipped, and says its servers when hovered", async ({

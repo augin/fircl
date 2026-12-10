@@ -172,7 +172,7 @@ test.describe("Node speed test", () => {
   // Catches a missing iperf3 reported as a bare refusal, or the button left startable without it.
   test("without iperf3 the button says where to get it", async ({ page }) => {
     const { daemon, tunnels } = await open(page);
-    const hint = "iperf3 not found: install the iperf3 component or `opkg install iperf3`";
+    const hint = "iperf3 not found: install the iperf3 package or `apt install iperf3`";
     daemon.speedAnswer = (_body, route) =>
       route.fulfill({ status: 409, json: { error: "iperf3 not found", iperf3: false } });
     daemon.speed = { ...SPEED_IDLE, iperf3: false };

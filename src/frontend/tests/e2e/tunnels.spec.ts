@@ -505,7 +505,7 @@ test.describe("Tunnels page", () => {
 
   // Catches the poll running for a tab the user left, or for a hidden document, or not resuming.
   test("state polling stops off the tab and while the document is hidden", async ({ page }) => {
-    await page.clock.install({ time: new Date("2026-06-01T12:00:00Z") });
+    await page.clock.install({ time: new Date("2027-06-01T12:00:00Z") });
     const daemon = await stubDaemon(page, {
       tunnels: [tunnel("a", "tunvless0")],
       states: [state("a", "tunvless0")],
@@ -546,9 +546,9 @@ test.describe("Tunnels page", () => {
   test("an opened card asks for its nodes at once", async ({ page }) => {
     await stubDaemon(page, { tunnels: [tunnel("a", "tunvless0")], states: [] });
     const tunnels = new TunnelsPage(page);
-    await page.clock.install({ time: new Date("2026-06-01T12:00:00Z") });
+    await page.clock.install({ time: new Date("2027-06-01T12:00:00Z") });
     await tunnels.open();
-    await page.clock.pauseAt(new Date("2026-06-01T12:01:00Z"));
+    await page.clock.pauseAt(new Date("2027-06-01T12:01:00Z"));
     const asked = page.waitForRequest("**/tunnels/preview", { timeout: 2000 });
     await tunnels.card("a").getByRole("button", { name: "Expand", exact: true }).click();
     await asked;
@@ -590,7 +590,6 @@ test.describe("Tunnels page", () => {
     await stubDaemon(page, {
       interfaces: ["ppp0", "nwg1", "br0", "eth2.1"],
       names: { ppp0: "Broadband", br0: "Home" },
-      ndms: { nwg1: "Wireguard1" },
       roles: { ppp0: "wan", nwg1: "tunnel", br0: "lan", "eth2.1": "other" },
       tunnels: [tunnel("a", "tunvless0")],
       states: [],
@@ -603,7 +602,7 @@ test.describe("Tunnels page", () => {
     await expect(item("iface:ppp0")).toContainText("Broadband");
     await expect(item("iface:ppp0")).toContainText("ppp0");
     await expect(item("iface:ppp0")).toContainText("provider");
-    await expect(item("iface:nwg1")).toContainText("Wireguard1");
+    await expect(item("iface:nwg1")).toContainText("nwg1");
     await expect(item("iface:br0")).toHaveCount(0);
     await expect(item("iface:eth2.1")).toHaveCount(0);
 

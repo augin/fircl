@@ -362,9 +362,9 @@ test("a DNS row names the device that asked, beside its address", async ({ page 
   await page.getByRole("tab", { name: "Journal" }).click();
   const rows = page.locator(".pane .row");
   await expect(rows).toHaveCount(2);
-  await expect(rows.nth(0).locator(".who")).toHaveText(/Phone\s*192\.168\.1\.42/);
+  await expect(rows.nth(0).locator(".who")).toHaveText(/aa:00:00:00:00:01\s*192\.168\.1\.42/);
   await expect(rows.nth(1).locator(".who")).toHaveText("192.168.1.51");
-  await page.getByPlaceholder("client, name or tunnel").fill("phone");
+  await page.getByPlaceholder("client, name or tunnel").fill("aa:00:00:00:00:01");
   await expect(rows).toHaveCount(1);
   await expect(rows.nth(0)).toContainText("youtube.com");
 });

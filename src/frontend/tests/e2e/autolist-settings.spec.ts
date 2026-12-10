@@ -280,7 +280,7 @@ test("an automatic rule carries the badge and a tooltip with the candidate's sto
   const tip = page.getByRole("tooltip");
   await expect(tip).toContainText("Added automatically");
   await expect(tip).toContainText(
-    "rutracker.org did not answer ClientHello 3 times in a row (iPad).",
+    "rutracker.org did not answer ClientHello 3 times in a row (aa:00:00:00:00:51).",
   );
   await expect(tip).toContainText(
     "If you switch the rule off or change it, it becomes yours and the automation no longer touches it.",
