@@ -595,6 +595,9 @@ TEST a_finished_capture_is_answered_as_last(void) {
     ASSERT_EQ_FMT(200, req_unix("GET", CAPTURE_PATH, buf, sizeof(buf)), "%d");
     ASSERTm("no capture, no last", strstr(buf, "\"last\"") == NULL);
 
+    /* The summary counts the missing-interface line; a name no runner has keeps the count honest. */
+    free(r.cfg.app.link[0]);
+    r.cfg.app.link[0] = strdup("nocapif0");
     ASSERT_EQ_FMT(200, req_unix("POST", CAPTURE_PATH, buf, sizeof(buf)), "%d");
     ASSERT(token_of(buf, token, sizeof(token)));
     ASSERT_EQ_FMT(200, stop_with(token, buf, sizeof(buf)), "%d");
