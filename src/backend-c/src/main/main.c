@@ -1586,6 +1586,7 @@ int main(int argc, char **argv)
         .target = FIRC_TARGET,
         .sh = FIRC_SH_BIN,
         .installer = FIRC_INSTALLER_BIN,
+        .init = FIRC_INIT_SCRIPT,
         .checked = firc_update_api_checked,
         .ud = &update_ctx,
     };

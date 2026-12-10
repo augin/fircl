@@ -37,8 +37,8 @@ size_t firc_update_log_read(const char *dir, char *buf, size_t cap);
 bool firc_proc_starttime(pid_t pid, uint64_t *out);
 
 /* Removes <dir>/result, writes <dir>/installing ("<tag> <epoch>\n", atomic), spawns `sh` with the fixed text and
- * argv {"firc-update", dir, installer, pkg, tag}; on a spawn failure removes the marker and returns the error. */
-firc_err_t firc_update_handoff(const char *dir, const char *sh, const char *installer, const char *pkg, const char *tag,
-                               int64_t epoch);
+ * argv {"firc-update", dir, installer, init, pkg, tag}; on a spawn failure removes the marker and returns the error. */
+firc_err_t firc_update_handoff(const char *dir, const char *sh, const char *installer, const char *init,
+                               const char *pkg, const char *tag, int64_t epoch);
 
 #endif

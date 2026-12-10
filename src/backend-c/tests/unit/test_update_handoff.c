@@ -650,6 +650,68 @@ TEST proc_starttime_reads_field_22(void) {
     PASS();
 }
 
+
+TEST a_failed_install_with_no_daemon_starts_it_after_the_result(void) {
+    env_t e;
+    ASSERT(env_setup(&e));
+    ASSERT(fake_bin_first(&e));
+    ASSERT_EQ(0, setenv("FAKE_OPKG_RC", "1", 1));
+    ASSERT_EQ(FIRC_OK, firc_update_handoff(e.dir, "/bin/sh", e.installer, e.init, e.pkg, "0.3.0", EPOCH));
+    ASSERT(wait_for(e.result, true, 5000));
+    ASSERT(wait_for(e.marker, false, 5000));
+    char text[128];
+    ASSERT(wait_for(e.init_log, true, 5000));
+    sleep_ms(200);
+    ASSERT(read_text(e.init_log, text, sizeof(text)));
+    ASSERT_STR_EQ("start firc result=yes marker=no\n", text);
+    ASSERT(read_text(e.result, text, sizeof(text)));
+    ASSERT_EQ(0, strncmp(text, "0.3.0 1 ", 8));
+    env_teardown(&e);
+    PASS();
+}
+
+TEST a_successful_install_starts_nothing(void) {
+    env_t e;
+    ASSERT(env_setup(&e));
+    ASSERT(fake_bin_first(&e));
+    ASSERT_EQ(FIRC_OK, firc_update_handoff(e.dir, "/bin/sh", e.installer, e.init, e.pkg, "0.3.0", EPOCH));
+    ASSERT(wait_for(e.marker, false, 5000));
+    sleep_ms(300);
+    ASSERT_FALSE(exists(e.init_log));
+    env_teardown(&e);
+    PASS();
+}
+
+TEST a_failed_install_beside_a_running_daemon_starts_nothing(void) {
+    env_t e;
+    ASSERT(env_setup(&e));
+    ASSERT(fake_bin_first(&e));
+    ASSERT_EQ(0, setenv("FAKE_OPKG_RC", "1", 1));
+    ASSERT_EQ(0, setenv("FAKE_PIDOF", "4242", 1));
+    ASSERT_EQ(FIRC_OK, firc_update_handoff(e.dir, "/bin/sh", e.installer, e.init, e.pkg, "0.3.0", EPOCH));
+    ASSERT(wait_for(e.marker, false, 5000));
+    sleep_ms(300);
+    ASSERT_FALSE(exists(e.init_log));
+    env_teardown(&e);
+    PASS();
+}
+
+TEST a_failed_install_without_an_init_script_starts_nothing(void) {
+    env_t e;
+    ASSERT(env_setup(&e));
+    ASSERT(fake_bin_first(&e));
+    ASSERT_EQ(0, setenv("FAKE_OPKG_RC", "1", 1));
+    ASSERT_EQ(FIRC_OK, firc_update_handoff(e.dir, "/bin/sh", e.installer, "", e.pkg, "0.3.0", EPOCH));
+    ASSERT(wait_for(e.marker, false, 5000));
+    sleep_ms(300);
+    ASSERT_FALSE(exists(e.init_log));
+    char text[128];
+    ASSERT(read_text(e.result, text, sizeof(text)));
+    ASSERT_EQ(0, strncmp(text, "0.3.0 1 ", 8));
+    env_teardown(&e);
+    PASS();
+}
+
 GREATEST_MAIN_DEFS();
 
 int main(int argc, char **argv) {
@@ -680,5 +742,9 @@ int main(int argc, char **argv) {
     RUN_TEST(a_new_hand_off_starts_a_new_log);
     RUN_TEST(the_log_is_read_from_its_tail_at_a_line_start);
     RUN_TEST(proc_starttime_reads_field_22);
+    RUN_TEST(a_failed_install_with_no_daemon_starts_it_after_the_result);
+    RUN_TEST(a_successful_install_starts_nothing);
+    RUN_TEST(a_failed_install_beside_a_running_daemon_starts_nothing);
+    RUN_TEST(a_failed_install_without_an_init_script_starts_nothing);
     GREATEST_MAIN_END();
 }
