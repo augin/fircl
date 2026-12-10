@@ -327,7 +327,7 @@ static int journal_starting(const firc_event_t *ev, size_t n, const char *head, 
     return c;
 }
 
-/* Catches: an unreadable shadow or a hash this build cannot compute said at every login, or the held ones never counted. */
+/* Catches: an unreadable shadow or a hash neither firc nor the system crypt can compute the hash said at every login, or the held ones never counted. */
 TEST the_other_refusals_are_said_once_a_minute_too(void) {
     write_file(SHADOW_FIXTURE, "x\n");
     write_file(PASSWD_FIXTURE, "admin:$9$abcdefgh$zzzzzzzz:0:0::/root:/bin/sh\n");
@@ -365,8 +365,8 @@ TEST the_other_refusals_are_said_once_a_minute_too(void) {
     free(state_dir);
     ASSERT_EQ_FMT(2, journal_starting(kept, n, said, NULL), "%d");
     ASSERT_EQ_FMT(1, journal_starting(kept, n, said, " (2 more since the last)"), "%d");
-    ASSERT_EQ_FMT(2, journal_starting(kept, n, "login refused for \"admin\": this build cannot compute", NULL), "%d");
-    ASSERT_EQ_FMT(1, journal_starting(kept, n, "login refused for \"admin\": this build cannot compute", " (2 more since the last)"),
+    ASSERT_EQ_FMT(2, journal_starting(kept, n, "login refused for \"admin\": neither firc nor the system crypt can compute the hash", NULL), "%d");
+    ASSERT_EQ_FMT(1, journal_starting(kept, n, "login refused for \"admin\": neither firc nor the system crypt can compute the hash", " (2 more since the last)"),
                   "%d");
     PASS();
 }

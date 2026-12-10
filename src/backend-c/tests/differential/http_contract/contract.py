@@ -203,10 +203,22 @@ def run_tunnel_sequence(t, conn):
     t.step("POST", "/api/v1/tunnels/d1/desync/clear")
     t.step("PUT", "/api/v1/tunnels", json.dumps({"tunnels": []}))
     t.step("GET", "/api/v1/tunnels/state")
-    t.step("GET", "/api/v1/tunnels/headers")
+    t.step("GET", "/api/v1/tunnels/headers", normalize=_normalize_headers)
 
 
 _ROLES = {"tunnel", "wan", "lan", "other"}
+
+
+def _normalize_headers(obj):
+    """X-Ver-OS and X-Device-Model are the runner's own (os-release, DMI): keep the keys, lose the values."""
+    if not isinstance(obj, dict) or set(obj.keys()) != {"headers"}:
+        return obj
+    for h in obj["headers"]:
+        if h.get("name") == "X-Ver-OS":
+            h["value"] = "<VER>"
+        elif h.get("name") == "X-Device-Model":
+            h["value"] = "<MODEL>"
+    return obj
 
 
 def _host_interface_ok(item):

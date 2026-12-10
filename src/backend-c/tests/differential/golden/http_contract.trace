@@ -362,7 +362,7 @@ BODY {"tunnels":[]}
 ---
 STEP 79 GET /api/v1/tunnels/headers
 STATUS 200
-BODY {"headers":[{"name":"User-Agent","value":"firc/unattached"},{"name":"X-HWID","value":"0123456789abcdef"},{"name":"X-Device-OS","value":"Linux"},{"name":"X-Ver-OS","value":"13"},{"name":"X-Device-Model","value":"VMware Virtual Platform"}]}
+BODY {"headers":[{"name":"User-Agent","value":"firc/unattached"},{"name":"X-HWID","value":"0123456789abcdef"},{"name":"X-Device-OS","value":"Linux"},{"name":"X-Ver-OS","value":"<VER>"},{"name":"X-Device-Model","value":"<MODEL>"}]}
 ---
 STEP 80 GET /api/v1/auth
 STATUS 200
