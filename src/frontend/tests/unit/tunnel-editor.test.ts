@@ -49,6 +49,7 @@ const tn = (id: string, device: string, extra: Partial<Tunnel> = {}): Tunnel => 
   silence: 20,
   failback: true,
   filter: "",
+  filterNot: "",
   order: [],
   exclude: [],
   sources: [],
