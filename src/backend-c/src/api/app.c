@@ -272,6 +272,8 @@ struct firc_app {
     void *fetch_mark_ud;
     firc_app_route_listener_fn route_listener;
     void *route_listener_ud;
+    void (*svc_listener)(void *ud);
+    void *svc_listener_ud;
     firc_app_host_resolve_fn host_resolve;
     void *host_resolve_ud;
     unsigned resolve_budget_ms;
@@ -1258,6 +1260,24 @@ void firc_app_set_route_listener(firc_app_t *app, firc_app_route_listener_fn fn,
     app->route_listener_ud = ud;
 }
 
+void firc_app_set_svc_listener(firc_app_t *app, void (*fn)(void *ud), void *ud) {
+    if (app == NULL) { return; }
+    app->svc_listener = fn;
+    app->svc_listener_ud = ud;
+}
+
+size_t firc_app_svc_urls(const firc_app_t *app, const char *device, const char **out, size_t cap) {
+    size_t n = 0;
+    for (size_t i = 0; app != NULL && i < app->n_rulesets && n < cap; i++) {
+        const firc_group_t *g = firc_ruleset_group(app->rulesets[i]);
+        if (!g->enable || g->check == NULL || g->check[0] == 0 || !firc_group_has_iface(g, device)) { continue; }
+        bool seen = false;
+        for (size_t k = 0; k < n && !seen; k++) { seen = strcmp(out[k], g->check) == 0; }
+        if (!seen) { out[n++] = g->check; }
+    }
+    return n;
+}
+
 static void requeue_down_lists(firc_loop_t *loop, void *ud) {
     (void)loop;
     firc_app_t *app = ud;
@@ -1287,6 +1307,7 @@ static void via_cut(firc_app_t *app) {
 void firc_app_republish_resolve_routes(firc_app_t *app) {
     if (app == NULL) { return; }
     via_cut(app);
+    if (app->svc_listener != NULL) { app->svc_listener(app->svc_listener_ud); }
     cf_reconcile(app);
     if (app->router == NULL) { return; }
     size_t n = app->n_rulesets;
@@ -2121,6 +2142,8 @@ static void group_move_into(firc_app_t *app, firc_group_t *into, firc_group_t *f
     into->cloudflare = from->cloudflare;
     free(into->icon);
     into->icon = from->icon;
+    free(into->check);
+    into->check = from->check;
     hand_over_lists(app, into, from);
     for (size_t i = 0; i < into->n_lists; i++) { firc_group_list_free(into->lists[i]); }
     free(into->lists);
@@ -5650,8 +5673,12 @@ firc_err_t firc_app_set_dnsstats(firc_app_t *app, firc_app_dnsstats_fn fn, void 
     return err;
 }
 
-bool firc_app_iface_view(const firc_app_t *app, const char *name, firc_if_view_t *out) {
-    return app != NULL && app->ifaces.view != NULL && app->ifaces.view(app->ifaces.ud, name, out);
+bool firc_app_iface_view(const firc_app_t *app, const char *name, const char *url, firc_if_view_t *out) {
+    if (app != NULL && app->ifaces.view != NULL && app->ifaces.view(app->ifaces.ud, name, url, out)) { return true; }
+    memset(out, 0, sizeof(*out));
+    out->state = FIRC_IF_UNKNOWN;
+    out->check = -2;
+    return false;
 }
 
 firc_err_t firc_app_move_up(firc_app_t *app, firc_id_t id) {
