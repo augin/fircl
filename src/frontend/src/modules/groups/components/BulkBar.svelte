@@ -23,9 +23,9 @@
     X,
   } from "../../../components/ui/icons";
   import {
+    answersItself,
     groupChoices,
     ifaceTitle,
-    isSink,
     isSynthetic,
     moreText,
     type IfaceItem,
@@ -91,7 +91,7 @@
     toggleBackup(id);
   }
 
-  let sinkCount = $derived(selectedGroups.filter((g) => ifaceList(g).some(isSink)).length);
+  let selfCount = $derived(selectedGroups.filter((g) => ifaceList(g).some(answersItself)).length);
   let dnsMode = $state<DnsMode | "">("");
   let dnsServer = $state("");
   let dnsError = $state("");
@@ -329,7 +329,7 @@
     </DropdownMenu.Root>
 
     <DropdownMenu.Root bind:open={dnsOpen} onOpenChange={onDnsOpen}>
-      <DropdownMenu.Trigger class="bulk-button" disabled={sinkCount === selectedGroups.length}>
+      <DropdownMenu.Trigger class="bulk-button" disabled={selfCount === selectedGroups.length}>
         <Globe size={18} /><span class="bulk-label">{t("DNS")}</span><SelectOpen size={16} />
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
@@ -373,14 +373,14 @@
             {/if}
             {@render dnsItem("off", t("Not through the tunnel"))}
           </DropdownMenu.RadioGroup>
-          {#if sinkCount > 0}
+          {#if selfCount > 0}
             <div class="bulk-menu-foot">
               {counted(
-                sinkCount,
+                selfCount,
                 locale.current,
-                t("{n} group blocks, its DNS is unchanged"),
-                t("{n} groups block, their DNS is unchanged (2-4)"),
-                t("{n} groups block, their DNS is unchanged"),
+                t("{n} group answers itself, its DNS is unchanged"),
+                t("{n} groups answer themselves, their DNS is unchanged (2-4)"),
+                t("{n} groups answer themselves, their DNS is unchanged"),
               )}
             </div>
           {/if}
