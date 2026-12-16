@@ -13,6 +13,7 @@
 #include "firc/fakeip.h"
 #include "firc/dnspipeline.h"
 #include "firc/dnsproxy.h"
+#include "firc/dot.h"
 #include "firc/loop.h"
 #include "firc/nfcommit.h"
 #include "firc/err.h"
@@ -53,6 +54,7 @@ typedef struct firc_app_deps {
     firc_loop_t *loop; /* nullable; without it a completed pass reports synchronously */
     firc_dnsproxy_t *proxy;
     firc_doh_t *doh;
+    firc_dot_t *dot;
     firc_resolve_router_t *router; /* nullable; without it no resolve routes publish */
     uint32_t start_idx;
     firc_nflog_t *(*nflog_open)(uint16_t group, uint16_t copy_range); /* NULL takes firc_nflog_open */

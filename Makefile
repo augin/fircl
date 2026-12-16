@@ -60,8 +60,8 @@ DEB_CONTROL_DIR := $(ROOT_DIR)/DEBIAN
 CROSS_COMPILE ?=
 SYSROOT ?=
 
-# Runtime packages on Debian; libcurl4t64 is the name on trixie and later.
-DEPS_DEB := libatomic1, libyaml-0-2, libpcre2-8-0, libmnl0, libcjson1, libcurl4 | libcurl4t64, zlib1g, libcrypt1, ca-certificates
+# Runtime packages on Debian; libcurl4t64 and libssl3t64 are the names on trixie and later.
+DEPS_DEB := libatomic1, libyaml-0-2, libpcre2-8-0, libmnl0, libcjson1, libcurl4 | libcurl4t64, libssl3 | libssl3t64, zlib1g, libcrypt1, ca-certificates
 
 BACKEND_DEPENDENCIES :=
 BACKEND_SOURCES := $(shell find ./src/backend-c/src ./src/backend-c/include ./src/tunvless/src ./src/tunvless/build -type f \( -name '*.c' -o -name '*.h' -o -name '*.sh' -o -name Makefile \) 2>/dev/null)
