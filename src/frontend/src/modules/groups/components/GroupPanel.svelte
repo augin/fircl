@@ -49,7 +49,7 @@
   import { coverageLabel } from "../../../utils/device-picker";
   import { counted } from "../../../utils/plural";
   import { type SortDirection } from "../../../utils/rule-sorter";
-  import { ifaceList } from "../iface-list";
+  import { ifaceList, isHostsGroup } from "../iface-list";
   import { intervalOptionsFor, parseIntervalSeconds } from "../intervals";
   import { listName } from "../list-name";
   import { healthTag, resolverTag } from "../resolve-choice";
@@ -539,6 +539,7 @@
         <span
           class="resolver-badge"
           class:blocked={isBlock}
+          class:whole={isBlock || isHostsGroup(group)}
           class:unsaved={dnsUnsaved}
           title={dnsUnsaved ? `${resolverTagText} · ${t("not saved yet")}` : resolverTagText}
           >{resolverTagText}</span
@@ -1594,15 +1595,19 @@
   }
 
   .group-header.mobile .group-badges {
-    flex-wrap: nowrap;
-    overflow: hidden;
+    flex-wrap: wrap;
   }
 
   .group-header.mobile .resolver-badge,
   .group-header.mobile .health-wrap {
-    flex: 0 1 auto;
+    flex: 1 1 5.5rem;
     min-width: 5.5rem;
-    max-width: none;
+    max-width: max-content;
+  }
+
+  .group-header.mobile .resolver-badge.whole {
+    flex: 0 0 auto;
+    max-width: 100%;
   }
 
   .group-header.mobile .health-wrap {
