@@ -1118,7 +1118,7 @@ TEST a_hosts_line_in_a_block_group_list_blocks_its_names(void)
     firc_config_add_group(&cfg, b);
     firc_ruleset_snapshot_t *snap = firc_ruleset_snapshot_build(&cfg);
     ASSERT(snap != NULL);
-    const firc_group_snapshot_t *owner = firc_ruleset_snapshot_owner(snap, "ads.example", NULL, NULL, NULL, NULL, NULL);
+    const firc_group_snapshot_t *owner = firc_ruleset_snapshot_owner(snap, "ads.example", NULL, NULL, NULL, NULL);
     bool found = owner != NULL;
     bool no_table = found && owner->answers == NULL;
     int block = found ? owner->block : -2;

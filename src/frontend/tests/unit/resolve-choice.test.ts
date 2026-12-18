@@ -527,13 +527,11 @@ describe("the DoH default of a desync group", () => {
     const idle = {
       isEditingSavedAuto: true,
       resolver: { source: "desync-default" as const, servers: [], health: CALM },
-      firmwareServers,
       desync: true,
     };
     const bare = {
       isEditingSavedAuto: false,
       resolver: undefined,
-      firmwareServers: [],
       desync: false,
     };
     assert.strictEqual(
@@ -552,7 +550,7 @@ describe("the DoH default of a desync group", () => {
       autoEffectiveLine(bare, toRu, false),
       "в прошивке нет DNS для этого интерфейса — SERVFAIL",
     );
-    assert.strictEqual(autoEffectiveLine(bare, t, true), NO_FIRMWARE);
+    assert.strictEqual(autoEffectiveLine(bare, t, true), "common upstream");
   });
 
   it("has the idle line in Russian", () => {

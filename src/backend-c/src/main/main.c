@@ -283,10 +283,10 @@ static int iw_svc_state(void *ud, const char *dev, const char *url) {
 }
 
 static bool iw_resolver(void *ud, const firc_group_t *g, const char *iface, char *out, size_t cap, uint16_t *port) {
-    struct daemon *d = ud;
-    firc_resolver_addr_t fw[FIRC_RESOLVE_MAX_SERVERS];
-    size_t n = firc_kn_resolvers_for(d->resolvers, iface, fw, FIRC_RESOLVE_MAX_SERVERS);
-    return firc_resolve_plain_for(g, fw, firc_resolve_drop_pool(fw, n, d->pool), out, cap, port);
+    (void)ud;
+    (void)iface;
+    /* This port has no router firmware resolvers; only the group's own plain server applies. */
+    return firc_resolve_plain_for(g, NULL, 0, out, cap, port);
 }
 
 static void iw_svc(void *ud, const char *device, const char *url, int ok) {

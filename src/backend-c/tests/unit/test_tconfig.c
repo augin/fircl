@@ -1644,7 +1644,7 @@ int main(int argc, char **argv) {
     RUN_TEST(desync_must_be_a_bool);
     RUN_TEST(desync_rejects_sources);
     RUN_TEST(desync_rejects_inbounds);
-    RUN_TEST(desync_on_opkgtun_with_router_policies_loads);
+    RUN_TEST(desync_rejects_opkgtun_device);
     RUN_TEST(desync_rejects_own_tunnel_uplink);
     RUN_TEST(desync_rejects_as_other_uplink);
     RUN_TEST(desync_flip_changes_argv);

@@ -733,5 +733,5 @@ const firc_group_snapshot_t *firc_dns_pipeline_owner_of(firc_dns_pipeline_t *p, 
                                                         const firc_ip_t *client)
 {
     if (p == NULL || p->snapshot == NULL || name == NULL) { return NULL; }
-    return firc_ruleset_snapshot_owner(p->snapshot, name, client, p->policy_fn, p->device_fn, p->policy_ud, NULL);
+    return firc_ruleset_snapshot_owner(p->snapshot, name, client, p->device_fn, p->device_ud, NULL);
 }

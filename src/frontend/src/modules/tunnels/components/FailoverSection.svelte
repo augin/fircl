@@ -10,7 +10,6 @@
   import { persistedState } from "../../../utils/persisted-state.svelte";
   import type { TunnelsStore } from "../tunnels.svelte";
   import AdvancedSection from "./AdvancedSection.svelte";
-  import RouterPoliciesRow from "./RouterPoliciesRow.svelte";
   import UplinkSelect from "./UplinkSelect.svelte";
 
   import { ChevronRight, GroupCollapse, GroupExpand } from "../../../components/ui/icons";

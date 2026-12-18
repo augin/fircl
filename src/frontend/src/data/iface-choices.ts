@@ -11,7 +11,6 @@ export const isSink = (id: string) => id === BLACKHOLE || id === BLOCK;
 export const isSynthetic = (id: string) => isSink(id) || id === DNS || id === HOSTS;
 export const answersItself = (id: string) => isSink(id) || id === HOSTS;
 
-
 export type AnswerMode = "hosts" | "routed" | "none";
 
 export function answerMode(group: { interface: string | string[] }): AnswerMode {
