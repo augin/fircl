@@ -3048,7 +3048,7 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/types.ErrorRes'
+            $ref: '#/definitions/types.GroupErrorRes'
         "404":
           description: Not Found
           schema:
