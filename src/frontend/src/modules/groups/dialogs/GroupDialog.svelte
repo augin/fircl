@@ -378,6 +378,7 @@
         desync: onDesync,
       },
       t,
+      fallbackOn,
     ),
   );
   let serverCheck = $derived(
@@ -578,6 +579,16 @@
   {/if}
 {/snippet}
 
+{#snippet fallbackSwitch()}
+  <div class="list-toggle">
+    <Switch bind:checked={fallbackOn} aria-label={t("Fall back to the common DNS")} />
+    <span class="list-toggle-label">{t("Fall back to the common DNS")}</span>
+    <span class="list-toggle-hint"
+      >{t("if the group's DNS does not answer, the common DNS answers")}</span
+    >
+  </div>
+{/snippet}
+
 {#snippet serverField(dns: boolean)}
   <div class="field">
     <label for="gd-dns-server">{t("Server")}</label>
@@ -714,13 +725,7 @@
       {/if}
       {#if isDnsChoice}
         {@render serverField(true)}
-        <div class="list-toggle">
-          <Switch bind:checked={fallbackOn} aria-label={t("Fall back to the common DNS")} />
-          <span class="list-toggle-label">{t("Fall back to the common DNS")}</span>
-          <span class="list-toggle-hint"
-            >{t("if the group's DNS does not answer, the common DNS answers")}</span
-          >
-        </div>
+        {@render fallbackSwitch()}
       {:else if selectedInterface === BLOCK}
         <span class="dns-blackhole-hint">{t("the daemon answers the group's names")}</span>
       {:else if isHostsChoice}
@@ -735,6 +740,9 @@
         <span class="dns-effective">{autoLine}</span>
       {:else if dnsMode === "own"}
         {@render serverField(false)}
+      {/if}
+      {#if !isDnsChoice && !isSinkChoice && !isHostsChoice && dnsMode !== "off"}
+        {@render fallbackSwitch()}
       {/if}
       {#if usesDesync && !isDnsChoice && !isSinkChoice && !ownDoh}
         <span class="dns-hint" data-desync-doh-hint>{desyncHintText(dnsMode, t)}</span>
