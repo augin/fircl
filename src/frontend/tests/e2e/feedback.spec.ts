@@ -60,9 +60,9 @@ test.describe("Feedback Components", () => {
   test("a toast goes away on a tap or a swipe", async ({ page }) => {
     await page.clock.install({ time: new Date("2027-06-01T12:00:00Z") });
     await groupsPage.goto();
-    // The clock ticks in real time while the page loads; pause well past the load, the toast's own
+    // Pause a second past the tick the page load reached, so the toast's own
     // timers start from the pause and the test drives them with runFor.
-    await page.clock.pauseAt(new Date("2027-06-01T12:01:00Z"));
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
     const show = (content: string) =>
       page.evaluate(
         (c) => dispatchEvent(new CustomEvent("toast", { detail: { content: c, type: "info" } })),

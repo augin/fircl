@@ -198,6 +198,7 @@ export type TunnelSource = {
   url?: string;
   interval?: number;
   headers?: Record<string, string>;
+  fetchVia?: string;
 };
 
 export type TunnelHeader = { name: string; value: string };
