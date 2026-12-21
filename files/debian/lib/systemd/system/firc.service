@@ -3,6 +3,8 @@ Description=firc - domain-based traffic routing
 Documentation=https://firc.hoaxisr.ru
 After=network-online.target
 Wants=network-online.target
+# /etc/firc/disabled disables the package: the daemon is not started while the file exists.
+ConditionPathExists=!/etc/firc/disabled
 
 [Service]
 Type=simple
