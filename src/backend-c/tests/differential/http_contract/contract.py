@@ -453,7 +453,7 @@ def run_api_sequence(conn, out):
     t.step("GET", "/api/v1/groups")
     list_body = json.dumps(
         {"id": "40404040", "name": "s1", "interface": "eth0", "enable": False,
-         "lists": [{"id": "41414141", "url": "https://example.com/list.txt"}]}
+         "lists": [{"id": "41414141", "url": "https://example.com/list.txt", "fetchVia": "wan"}]}
     )
     t.step("POST", "/api/v1/groups", list_body)
     t.step("POST", "/api/v1/groups", list_body)  # duplicate id -> 409
@@ -480,7 +480,7 @@ def run_api_sequence(conn, out):
                 },
                 {"id": "30303030", "name": "bulk-2", "interface": "eth1", "enable": False},
                 {"id": "40404040", "name": "s1-renamed", "enable": False,
-                 "lists": [{"id": "41414141", "url": "https://example.com/list.txt"}]},
+                 "lists": [{"id": "41414141", "url": "https://example.com/list.txt", "fetchVia": "wan"}]},
             ]
         }
     )

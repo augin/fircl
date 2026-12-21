@@ -18,7 +18,7 @@
     normalizeListUrl,
     type GroupDialogPayload,
   } from "../groups.svelte";
-  import { listErrorText } from "../lists.svelte";
+  import { listErrorText, listRouteName } from "../lists.svelte";
   import { presetChoices } from "../preset-sources.svelte";
   import IconPickerDialog from "./IconPickerDialog.svelte";
 
@@ -28,7 +28,9 @@
   import { coverageLabel } from "../../../utils/device-picker";
   import { fetcher, HttpError } from "../../../utils/fetcher";
   import { resolverListProblem } from "../../../utils/resolver-validators";
+  import { fetchViaRefusal, listFetchViaOptions } from "../../tunnels/tunnel-editor";
   import { checkSuggestions } from "../check-url";
+  import { refusedListRows } from "../groups-data";
   import { ifaceList, ifaceValue } from "../iface-list";
   import { intervalOptionsFor, parseIntervalSeconds } from "../intervals";
   import {
@@ -63,6 +65,7 @@
     group?: Group | null;
     serverError?: string | null;
     checkError?: string | null;
+    listsError?: string | null;
     live?: GroupLive;
   };
 
@@ -72,6 +75,7 @@
     group = null,
     serverError = null,
     checkError = null,
+    listsError = null,
     live,
   }: DialogProps = $props();
   const dispatch = createEventDispatcher();
@@ -81,7 +85,7 @@
   let iconPickerOpen = $state(false);
   let draft = $state<{ interface: string | string[] }>({ interface: "" });
   let selectedInterface = $derived(ifaceList(draft)[0]);
-  type Row = { key: string; id?: string; url: string; viaGroup: boolean };
+  type Row = { key: string; id?: string; url: string; fetchVia: string };
   let rows = $state<Row[]>([]);
   let rowSeq = 0;
   let url = $state("");
@@ -94,7 +98,10 @@
   let fallbackOn = $state(true);
   let checkUrl = $state("");
   let checkErrorShown = $state<string | null>(null);
-  let serverErrorShown = $state<string | null>(null); /* the daemon's, until the field is edited */
+  let serverErrorShown = $state<string | null>(null);
+  let listsErrorShown = $state<string | null>(null);
+  let refusalCleared = $state<string[]>([]);
+  let seededVia = new Map<string, string>();
 
   let devicesDialogOpen = $state(false);
   let devicesTarget = $state<{ id: string; devices: DeviceSelector }>({
@@ -169,13 +176,18 @@
   function addRow(target: string) {
     const next = normalizeListUrl(target);
     if (full || !isValidListUrl(next) || rowUrls.includes(next)) return false;
-    rows.push({ key: `new-${rowSeq++}`, url: next, viaGroup: false });
+    rows.push({ key: `new-${rowSeq++}`, url: next, fetchVia: "wan" });
     url = "";
     return true;
   }
 
   function removeRow(key: string) {
+    const refused = refusedRows.includes(key);
     rows = rows.filter((row) => row.key !== key);
+    if (refused && refusedRows.every((k) => refusalCleared.includes(k))) {
+      listsErrorShown = null;
+      refusalCleared = [];
+    }
     if (previewKey === key) resetPreview();
   }
 
@@ -314,7 +326,7 @@
       key: list.id,
       id: list.id,
       url: list.url,
-      viaGroup: Boolean(list.viaGroup),
+      fetchVia: list.fetchVia ?? "wan",
     }));
     url = "";
     interval = group?.lists?.[0]?.interval ?? 86400;
@@ -329,6 +341,9 @@
     serverErrorShown = serverError;
     checkUrl = group?.check ?? "";
     checkErrorShown = checkError;
+    listsErrorShown = listsError;
+    refusalCleared = [];
+    seededVia = new Map(rows.map((row) => [row.key, row.fetchVia]));
     void loadTunnelDevices();
     seededFor = key;
   });
@@ -345,6 +360,39 @@
   let isHostsChoice = $derived(selectedInterface === HOSTS);
   let routesNothing = $derived(selectedInterface === BLOCK || isDnsChoice || isHostsChoice);
   let viaOffered = $derived(!routesNothing);
+  const rowVia = (row: Row) => (!viaOffered && row.fetchVia === "group" ? "wan" : row.fetchVia);
+  const optionsFor = (via: string) =>
+    listFetchViaOptions(
+      viaOffered,
+      via,
+      tunnelDevices.list,
+      interfaces.list,
+      t,
+      tunnelDevices.loaded,
+    );
+  const viaOptions = (row: Row) =>
+    optionsFor(rowVia(row)).map((o) =>
+      o.missing ? { ...o, description: o.tag, tag: undefined } : o,
+    );
+  const missingRoute = (row: Row) =>
+    optionsFor(rowVia(row)).find((o) => o.value === rowVia(row))?.missing === true;
+  let refusedRows = $derived(
+    listsErrorShown === null
+      ? []
+      : refusedListRows(
+          listsErrorShown,
+          rows.map((row) => ({ ...row, fetchVia: seededVia.get(row.key) ?? row.fetchVia })),
+          (row) => optionsFor(row.fetchVia).find((o) => o.value === row.fetchVia)?.missing === true,
+        ),
+  );
+  let refusalText = $derived(listsErrorShown === null ? "" : fetchViaRefusal(listsErrorShown, t));
+  function routeChanged(row: Row, via: string) {
+    row.fetchVia = via;
+    if (refusedRows.length === 0) listsErrorShown = null;
+    else if (refusedRows.includes(row.key) && !refusalCleared.includes(row.key))
+      refusalCleared = [...refusalCleared, row.key];
+    if (previewKey === row.key) resetPreview();
+  }
   let previewThroughGroup = $derived(
     live !== undefined &&
       group !== null &&
@@ -410,8 +458,12 @@
   async function runPreview(row: Row) {
     const target = normalizeListUrl(row.url);
     if (!target) return;
-    const query = new URLSearchParams({ url: target });
-    const through = viaOffered && row.viaGroup && previewThroughGroup;
+    const via = rowVia(row);
+    const through = via === "group" && previewThroughGroup && group !== null;
+    const query = new URLSearchParams({
+      url: target,
+      via: via === "group" && !through ? "wan" : via,
+    });
     if (through && group) query.set("group", group.id);
     if (isHostsChoice) query.set("hosts", "true");
     const request = Symbol();
@@ -419,7 +471,7 @@
     previewKey = row.key;
     previewLoading = true;
     previewError = null;
-    previewByWan = viaOffered && row.viaGroup && !through;
+    previewByWan = via === "group" && !through;
     try {
       const res = await fetcher.get<{
         rules: ListRule[];
@@ -450,10 +502,14 @@
       if (e instanceof HttpError) {
         try {
           const body = JSON.parse(e.message);
-          if (body?.error) message = listErrorText(body.error);
-        } catch {
-          /* not JSON -- keep the generic message */
-        }
+          if (body?.error) {
+            message = listErrorText(
+              body.error,
+              t,
+              listRouteName(tunnelDevices.list, interfaces.list),
+            );
+          }
+        } catch {}
       }
       previewError = message;
     } finally {
@@ -507,7 +563,7 @@
         ...(row.id ? { id: row.id } : {}),
         url: normalizeListUrl(row.url),
         interval,
-        viaGroup: viaOffered && row.viaGroup,
+        fetchVia: rowVia(row),
       })),
       resolve: submittedResolve(selectedInterface, group?.resolve, dnsMode, dnsServer, fallbackOn),
       check: routesNothing ? "" : checkUrl.trim(),
@@ -832,19 +888,22 @@
               {#if problem !== null}
                 <span class="field-error">{problem}</span>
               {/if}
-              {#if viaOffered}
-                <div class="list-toggle gd-list-via">
-                  <Switch
-                    checked={row.viaGroup}
-                    onCheckedChange={(on: boolean) => {
-                      row.viaGroup = on;
-                      if (previewKey === row.key) resetPreview();
-                    }}
-                    aria-label={t("Download through the group's interface")}
-                  />
-                  <span class="list-toggle-hint">{t("Download through the group's interface")}</span
-                  >
-                </div>
+              <div class="gd-list-via">
+                <span class="lbl">{t("Fetch through")}</span>
+                {#snippet goneRoute()}
+                  <span class="via-gone">{rowVia(row).replace(/^iface:/, "")}</span>
+                {/snippet}
+                <Select
+                  options={viaOptions(row)}
+                  selected={rowVia(row)}
+                  onValueChange={(v: string) => routeChanged(row, v)}
+                  closed={missingRoute(row) ? goneRoute : undefined}
+                  ariaLabel={t("Fetch through")}
+                  class="via-select"
+                />
+              </div>
+              {#if refusedRows.includes(row.key) && !refusalCleared.includes(row.key)}
+                <span class="field-error gd-list-refusal">{refusalText}</span>
               {/if}
               {#if previewKey === row.key}
                 {@render previewResult()}
@@ -852,6 +911,9 @@
             </div>
           {/each}
         </div>
+        {#if listsErrorShown !== null && refusedRows.length === 0}
+          <span class="field-error gd-list-refusal">{refusalText}</span>
+        {/if}
         <div class="preview-hint-line">
           <Eye size={14} /><span class="preview-hint">{t("fetches and parses, saves nothing")}</span
           >
@@ -1045,6 +1107,26 @@
     font-size: 0.9rem;
   }
 
+  .gd-list-via {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-width: 0;
+  }
+  .gd-list-via .lbl {
+    flex: none;
+  }
+  :global(.via-select) {
+    flex: 1;
+    min-width: 0;
+  }
+  :global(.via-select.missing [data-select-trigger]) {
+    color: var(--text-2) !important;
+  }
+  .via-gone {
+    text-decoration: line-through;
+  }
+
   .group-dialog-input-wrapper {
     position: relative;
     display: flex;
@@ -1080,7 +1162,8 @@
   .devices-button,
   :global(.interface-select [data-select-trigger]),
   :global(.interval-select [data-select-trigger]),
-  :global(.dns-select [data-select-trigger]) {
+  :global(.dns-select [data-select-trigger]),
+  :global(.via-select [data-select-trigger]) {
     background-color: var(--bg-dark-extra) !important;
     border: 1px solid var(--bg-light-extra) !important;
     color: var(--text) !important;
@@ -1097,26 +1180,31 @@
 
   :global(.interface-select),
   :global(.interval-select),
-  :global(.dns-select) {
+  :global(.dns-select),
+  :global(.via-select) {
     width: 100% !important;
     max-width: 100% !important;
   }
   :global(.interface-select [data-select-trigger] > .selected),
   :global(.interval-select [data-select-trigger] > .selected),
-  :global(.dns-select [data-select-trigger] > .selected) {
+  :global(.dns-select [data-select-trigger] > .selected),
+  :global(.via-select [data-select-trigger] > .selected) {
     width: 100%;
     justify-content: space-between;
   }
   :global(.interface-select .selected-text),
   :global(.interval-select .selected-text),
-  :global(.dns-select .selected-text) {
+  :global(.dns-select .selected-text),
+  :global(.via-select .selected-text) {
     align-items: start;
   }
   :global(.interface-select .selected-value),
   :global(.interval-select .selected-value),
   :global(.dns-select .selected-value),
+  :global(.via-select .selected-value),
   :global(.interface-select .selected-description),
-  :global(.interval-select .selected-description) {
+  :global(.interval-select .selected-description),
+  :global(.via-select .selected-description) {
     padding-left: 0;
   }
 
@@ -1132,7 +1220,8 @@
   input:focus,
   :global(.interface-select [data-select-trigger]:focus),
   :global(.interval-select [data-select-trigger]:focus),
-  :global(.dns-select [data-select-trigger]:focus) {
+  :global(.dns-select [data-select-trigger]:focus),
+  :global(.via-select [data-select-trigger]:focus) {
     border-color: var(--accent) !important;
   }
 
