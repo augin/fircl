@@ -173,6 +173,7 @@ test.describe("Tunnels page", () => {
             silence: 20,
             failback: true,
             select: "order",
+            interrupt: "dead",
             checkUrls: [],
             selectedCheckInterval: 0,
             tolerance: 50,
