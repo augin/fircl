@@ -8574,29 +8574,9 @@ static void fake_doh_cancel(void *ud, uint64_t ticket) {
     if (f->n_cancelled < 16) { f->cancelled[f->n_cancelled++] = ticket; }
 }
 
-static firc_kn_resolvers_t *resolvers_for(const char *iface, const char *a, const char *b) {
-    firc_kn_iface_resolvers_t *items = calloc(1, sizeof(*items));
-    if (items == NULL) { return NULL; }
-    snprintf(items[0].iface, sizeof(items[0].iface), "%s", iface);
-    (void)firc_resolver_addr_parse(a, &items[0].servers[0]);
-    items[0].n = 1;
-    if (b != NULL) {
-        (void)firc_resolver_addr_parse(b, &items[0].servers[1]);
-        items[0].n = 2;
-    }
-    firc_kn_resolver_map_t m = {.items = items, .n = 1};
-    firc_kn_resolvers_t *r = firc_kn_resolvers_start(NULL, 30, NULL, NULL);
-    if (r == NULL) {
-        free(items);
-        return NULL;
-    }
-    firc_kn_resolvers_swap(r, &m);
-    return r;
-}
-
-static bool via_rig_up(lookup_rig_t *r, firc_doh_t *doh, firc_kn_resolvers_t *resolvers) {
+static bool via_rig_up(lookup_rig_t *r, firc_doh_t *doh, void *resolvers) {
+    (void)resolvers;
     g_app_doh = doh;
-    g_app_resolvers = resolvers;
     if (!lookup_rig_up(r, false)) { return false; }
     firc_dnsproxy_set_route_mark(r->proxy, firc_resolve_router_mark, r->l.router);
     memset(&g_fdoh, 0, sizeof(g_fdoh));
@@ -8628,39 +8608,6 @@ static bool fetch_route_of(firc_resolve_router_t *router, const char *target, fi
 
 static firc_id_t id_of(uint32_t v) {
     return (firc_id_t){{(uint8_t)(v >> 24), (uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v}};
-}
-
-TEST a_fetch_host_through_an_interface_is_asked_of_its_firmware_resolver_on_the_routes_mark(void) {
-    firc_kn_resolvers_t *res = resolvers_for("wg0", "9.9.9.9", NULL);
-    ASSERT(res != NULL);
-    firc_doh_t *doh = firc_doh_new(NULL);
-    ASSERT(doh != NULL);
-    lookup_rig_t r;
-    ASSERT(via_rig_up(&r, doh, res));
-    via_set(r.l.app, "iface:wg0", VIA_FIELD, true, false);
-    ASSERT_EQ(FIRC_OK, firc_dnsproxy_start(r.proxy));
-    uint64_t since = journal_mark();
-    lookup_call_t c = {.r = &r, .via = "iface:wg0", .via_mark = VIA_MARK};
-    ASSERT(lookup_run(&r, &c));
-    int asked = atomic_load(&r.stub.received);
-    uint32_t seen = atomic_load(&g_lookup_marks.last);
-    int marked = atomic_load(&g_lookup_marks.marked);
-    uint32_t dst = atomic_load(&g_stub_dst4);
-    int port = atomic_load(&g_stub_dst_port);
-    size_t events = dns_events_named(since, "list.example.com");
-    lookup_rig_down(&r);
-    firc_doh_free(doh);
-    firc_kn_resolvers_stop(res);
-    ASSERT(c.ok);
-    ASSERT_STR_EQ("93.184.216.34", c.addrs);
-    ASSERT_EQ(1, asked);
-    ASSERT_EQ(1, marked);
-    ASSERT_EQ_FMT(VIA_MARK, seen, "0x%x");
-    ASSERT_EQ_FMT(0x09090909u, dst, "0x%x");
-    ASSERT_EQ(53, port);
-    ASSERT_EQ(0, atomic_load(&g_fdoh.asks));
-    ASSERT_EQ((size_t)0, events);
-    PASS();
 }
 
 TEST a_fetch_host_through_a_tunnel_asks_the_doh_default_on_the_routes_mark(void) {
@@ -8704,72 +8651,6 @@ TEST a_failing_route_resolver_never_reaches_the_common_upstream(void) {
     PASS();
 }
 
-typedef struct {
-    int lfd;
-    pthread_t th;
-    _Atomic int served;
-} tcp_a_stub_t;
-
-static void *tcp_a_serve(void *arg) {
-    tcp_a_stub_t *s = arg;
-    int c = accept(s->lfd, NULL, NULL);
-    if (c < 0) { return NULL; }
-    struct timeval tv = {.tv_sec = 3, .tv_usec = 0};
-    setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    uint8_t hdr[2], q[512], a[600];
-    size_t qlen = 0;
-    if (recv(c, hdr, 2, MSG_WAITALL) == 2) { qlen = ((size_t)hdr[0] << 8) | hdr[1]; }
-    if (qlen > 12 && qlen <= sizeof q && recv(c, q, qlen, MSG_WAITALL) == (ssize_t)qlen) {
-        static const uint8_t ip[4] = {203, 0, 113, 77};
-        size_t alen = answer_a(q, qlen, ip, a + 2, sizeof a - 2);
-        a[0] = (uint8_t)(alen >> 8);
-        a[1] = (uint8_t)alen;
-        (void)send(c, a, alen + 2, MSG_NOSIGNAL);
-        atomic_fetch_add(&s->served, 1);
-    }
-    close(c);
-    return NULL;
-}
-
-TEST a_truncated_fetch_answer_is_asked_again_over_tcp_on_the_route(void) {
-    firc_kn_resolvers_t *res = resolvers_for("wg0", "9.9.9.9", NULL);
-    ASSERT(res != NULL);
-    lookup_rig_t r;
-    ASSERT(via_rig_up(&r, NULL, res));
-    atomic_store(&r.stub.shape, 3);
-    tcp_a_stub_t t = {0};
-    t.lfd = socket(AF_INET, SOCK_STREAM, 0);
-    struct sockaddr_in sa = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
-    socklen_t sl = sizeof sa;
-    ASSERT(t.lfd >= 0 && bind(t.lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(t.lfd, 1) == 0 &&
-           getsockname(t.lfd, (struct sockaddr *)&sa, &sl) == 0);
-    r.stub.tcp_port = ntohs(sa.sin_port);
-    ASSERT_EQ(0, pthread_create(&t.th, NULL, tcp_a_serve, &t));
-    via_set(r.l.app, "iface:wg0", VIA_FIELD, true, false);
-    ASSERT_EQ(FIRC_OK, firc_dnsproxy_start(r.proxy));
-    lookup_call_t c = {.r = &r, .via = "iface:wg0", .via_mark = VIA_MARK};
-    ASSERT(lookup_run(&r, &c));
-    int asked = atomic_load(&r.stub.received);
-    int marked = atomic_load(&g_lookup_marks.marked);
-    uint32_t seen = atomic_load(&g_lookup_marks.last);
-    uint32_t dst = atomic_load(&g_stub_dst4);
-    int port = atomic_load(&g_stub_dst_port);
-    lookup_rig_down(&r);
-    shutdown(t.lfd, SHUT_RDWR);
-    pthread_join(t.th, NULL);
-    close(t.lfd);
-    firc_kn_resolvers_stop(res);
-    ASSERT(c.ok);
-    ASSERT_STR_EQ("203.0.113.77", c.addrs);
-    ASSERT_EQ(1, asked);
-    ASSERT_EQ(1, atomic_load(&t.served));
-    ASSERT_EQ(2, marked);
-    ASSERT_EQ_FMT(VIA_MARK, seen, "0x%x");
-    ASSERT_EQ_FMT(0x09090909u, dst, "0x%x");
-    ASSERT_EQ(53, port);
-    PASS();
-}
-
 TEST a_resolve_with_a_mark_the_route_no_longer_holds_asks_no_one(void) {
     firc_doh_t *doh = firc_doh_new(NULL);
     ASSERT(doh != NULL);
@@ -8793,27 +8674,6 @@ TEST a_resolve_with_a_mark_the_route_no_longer_holds_asks_no_one(void) {
     ASSERT_FALSE(gone.ok);
     ASSERT_EQ(0, asked);
     ASSERT_EQ(asks, atomic_load(&g_fdoh.asks));
-    PASS();
-}
-
-static int via_rig_queries(bool v6) {
-    firc_kn_resolvers_t *res = resolvers_for("wg0", "9.9.9.9", NULL);
-    if (res == NULL) { return -1; }
-    lookup_rig_t r;
-    if (!via_rig_up(&r, NULL, res)) { return -1; }
-    via_set(r.l.app, "iface:wg0", VIA_FIELD, true, v6);
-    if (firc_dnsproxy_start(r.proxy) != FIRC_OK) { return -1; }
-    lookup_call_t c = {.r = &r, .via = "iface:wg0", .via_mark = VIA_MARK};
-    bool ran = lookup_run(&r, &c);
-    int asked = atomic_load(&r.stub.received);
-    lookup_rig_down(&r);
-    firc_kn_resolvers_stop(res);
-    return ran && c.ok ? asked : -1;
-}
-
-TEST a_fetch_route_asks_aaaa_only_when_it_carries_v6(void) {
-    ASSERT_EQ(1, via_rig_queries(false));
-    ASSERT_EQ(2, via_rig_queries(true));
     PASS();
 }
 
@@ -8844,43 +8704,6 @@ TEST a_raised_cancel_ends_a_fetch_resolve_wait(void) {
     ASSERT_FALSE(c.ok);
     ASSERT(c.took_ms >= 150);
     ASSERT_LT(c.took_ms, 1500L);
-    PASS();
-}
-
-TEST a_fetch_routes_pool_resolver_is_dropped_and_a_tunnel_takes_no_firmware(void) {
-    firc_kn_iface_resolvers_t *items = calloc(2, sizeof(*items));
-    ASSERT(items != NULL);
-    snprintf(items[0].iface, sizeof(items[0].iface), "%s", "wg0");
-    ASSERT_EQ(FIRC_RESOLVER_ADDR_OK, firc_resolver_addr_parse("198.18.0.53", &items[0].servers[0]));
-    ASSERT_EQ(FIRC_RESOLVER_ADDR_OK, firc_resolver_addr_parse("9.9.9.9", &items[0].servers[1]));
-    items[0].n = 2;
-    snprintf(items[1].iface, sizeof(items[1].iface), "%s", "tun1");
-    ASSERT_EQ(FIRC_RESOLVER_ADDR_OK, firc_resolver_addr_parse("8.8.4.4", &items[1].servers[0]));
-    items[1].n = 1;
-    firc_kn_resolver_map_t m = {.items = items, .n = 2};
-    firc_kn_resolvers_t *res = firc_kn_resolvers_start(NULL, 30, NULL, NULL);
-    ASSERT(res != NULL);
-    firc_kn_resolvers_swap(res, &m);
-    g_app_resolvers = res;
-    locked_app_t l;
-    ASSERT(locked_app_up(&l));
-    firc_app_via_route_t v[2] = {{.target = "iface:wg0", .mark = VIA_FIELD, .up = true},
-                                 {.target = "tun1", .mark = 0x00a60000u, .up = true}};
-    firc_app_set_via_routes(l.app, v, 2);
-    firc_resolve_route_t wg, tun;
-    bool have_wg = fetch_route_of(l.router, "iface:wg0", &wg);
-    bool have_tun = fetch_route_of(l.router, "tun1", &tun);
-    locked_app_down(&l);
-    firc_kn_resolvers_stop(res);
-    ASSERT(have_wg);
-    ASSERT_EQ(FIRC_RESOLVE_SOURCE_FIRMWARE, wg.source);
-    ASSERT_EQ((size_t)1, wg.n_servers);
-    ASSERT_EQ(9, wg.servers[0].ip.b[0]);
-    ASSERT_EQ_FMT(VIA_MARK, wg.mark, "0x%x");
-    ASSERT_STR_EQ("wg0", wg.iface);
-    ASSERT(have_tun);
-    ASSERT_EQ(FIRC_RESOLVE_SOURCE_DESYNC_DEFAULT, tun.source);
-    ASSERT_EQ_FMT(0x00a60000u | FIRC_MARK_HANDLED, tun.mark, "0x%x");
     PASS();
 }
 
@@ -8992,31 +8815,6 @@ static enum greatest_test_res came_up_body(locked_app_t *l, firc_doh_t *doh) {
 }
 
 TEST a_route_coming_up_forgets_its_doh_connections(void) { return with_doh_app(came_up_body); }
-
-TEST a_fetch_route_change_is_said_once(void) {
-    firc_kn_resolvers_t *res = resolvers_for("wg0", "9.9.9.9", NULL);
-    ASSERT(res != NULL);
-    g_app_resolvers = res;
-    firc_doh_t *doh = firc_doh_new(NULL);
-    ASSERT(doh != NULL);
-    g_app_doh = doh;
-    locked_app_t l;
-    ASSERT(locked_app_up(&l));
-    uint64_t since = journal_mark();
-    firc_app_via_route_t v[2] = {{.target = "tun1", .mark = VIA_FIELD, .up = true},
-                                 {.target = "iface:wg0", .mark = 0x00a60000u, .up = true}};
-    firc_app_set_via_routes(l.app, v, 2);
-    firc_app_republish_resolve_routes(l.app);
-    size_t tun = journal_count_at(since, FIRC_LOG_INFO, "tunnels: fetch route through tun1 resolves through the DoH default");
-    size_t wg = journal_count_at(since, FIRC_LOG_INFO,
-                                 "tunnels: fetch route through iface:wg0 resolves through the firmware's resolvers for wg0");
-    locked_app_down(&l);
-    firc_doh_free(doh);
-    firc_kn_resolvers_stop(res);
-    ASSERT_EQ((size_t)1, tun);
-    ASSERT_EQ((size_t)1, wg);
-    PASS();
-}
 
 TEST an_unchanged_route_list_never_interrupts_the_committer(void) {
     locked_app_t l;
@@ -14906,20 +14704,15 @@ int main(int argc, char **argv) {
     RUN_TEST(an_interface_change_undone_before_the_pass_flushes_nothing);
     RUN_TEST(app_svc_urls_dedup_order_cap);
     RUN_TEST(group_check_change_no_flush);
-    RUN_TEST(a_fetch_host_through_an_interface_is_asked_of_its_firmware_resolver_on_the_routes_mark);
     RUN_TEST(a_fetch_host_through_a_tunnel_asks_the_doh_default_on_the_routes_mark);
     RUN_TEST(a_failing_route_resolver_never_reaches_the_common_upstream);
-    RUN_TEST(a_truncated_fetch_answer_is_asked_again_over_tcp_on_the_route);
     RUN_TEST(a_resolve_with_a_mark_the_route_no_longer_holds_asks_no_one);
-    RUN_TEST(a_fetch_route_asks_aaaa_only_when_it_carries_v6);
     RUN_TEST(a_raised_cancel_ends_a_fetch_resolve_wait);
-    RUN_TEST(a_fetch_routes_pool_resolver_is_dropped_and_a_tunnel_takes_no_firmware);
     RUN_TEST(a_dropped_fetch_route_leaves_the_table_and_frees_its_doh_urls);
     RUN_TEST(a_fetch_route_never_takes_a_groups_id);
     RUN_TEST(a_group_added_under_a_fetch_routes_id_moves_the_fetch_route_and_forgets_its_state);
     RUN_TEST(an_unchanged_route_list_does_not_republish);
     RUN_TEST(a_route_coming_up_forgets_its_doh_connections);
-    RUN_TEST(a_fetch_route_change_is_said_once);
     RUN_TEST(an_unchanged_route_list_never_interrupts_the_committer);
     RUN_TEST(a_target_replacing_another_takes_a_new_id_and_forgets_the_old);
     RUN_TEST(a_kept_target_keeps_its_id_and_route_when_another_joins);

@@ -851,6 +851,19 @@ TEST no_fake_v6_where_v6_cannot_be_routed(void) {
 static size_t table_device(const firc_ip_t *client, firc_ip_t *out, size_t cap, firc_mac_t *mac, void *ud) {
     int *asked = ud;
     if (asked != NULL) { (*asked)++; }
+    static const firc_ip_t v6 = {{0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10}, 16};
+    static const firc_ip_t v4 = {{192, 168, 1, 10}, 4};
+    static const firc_ip_t kid = {{10, 0, 0, 42}, 4};
+    static const firc_mac_t tv = {{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x02}};
+    if (client->len == 16 && memcmp(client->b, v6.b, 16) == 0) {
+        if (cap < 1) { return 0; }
+        out[0] = v4;
+        return 1;
+    }
+    if (client->len == 4 && memcmp(client->b, kid.b, 4) == 0) { *mac = tv; }
+    return 0;
+}
+
 typedef struct {
     int calls;
     firc_id_t group;
@@ -892,18 +905,6 @@ TEST an_issued_name_is_told_once_it_is_held(void) {
     PASS();
 }
 
-    static const firc_ip_t v6 = {{0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10}, 16};
-    static const firc_ip_t v4 = {{192, 168, 1, 10}, 4};
-    static const firc_ip_t kid = {{10, 0, 0, 42}, 4};
-    static const firc_mac_t tv = {{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x02}};
-    if (client->len == 16 && memcmp(client->b, v6.b, 16) == 0) {
-        if (cap < 1) { return 0; }
-        out[0] = v4;
-        return 1;
-    }
-    if (client->len == 4 && memcmp(client->b, kid.b, 4) == 0) { *mac = tv; }
-    return 0;
-}
 
 /* Catches: a client outside the selector rewritten, or one inside it passed the real answer. */
 TEST a_group_applies_only_to_the_devices_it_names(void) {
