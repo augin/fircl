@@ -82,6 +82,7 @@
 #define FIRC_POOL_STATE_PATH FIRC_APP_RUN_DIR "/pool.state"
 #define FIRC_INSTANCE_LOCK_PATH FIRC_APP_RUN_DIR "/fircd.lock"
 #define FIRC_DNS_RETRY_MS 5000u
+#define FIRC_WAN_RETRY_MS 5000u
 /* every 10 sweep ticks (30 s each) when dirty */
 #define FIRC_POOL_SAVE_EVERY_TICKS 10
 
@@ -123,6 +124,7 @@ struct daemon {
     bool refresh_all;
     int refresh_timer;
     int neigh_timer;
+    int wan_timer;
     int dns_retry_timer;
     firc_port_remap_t *port_remap;
     firc_app_t *app;
@@ -489,6 +491,10 @@ static void daemon_teardown(struct daemon *d)
     if (d->refresh_timer != 0 && d->loop != NULL) {
         (void)firc_loop_del_timer(d->loop, d->refresh_timer);
         d->refresh_timer = 0;
+    }
+    if (d->wan_timer != 0 && d->loop != NULL) {
+        (void)firc_loop_del_timer(d->loop, d->wan_timer);
+        d->wan_timer = 0;
     }
     firc_app_stop_netfilter_committer(d->app);
     if (d->update_timer != 0 && d->loop != NULL) {
@@ -896,6 +902,24 @@ static void resync(struct daemon *d, const char *iface_name)
     if (d->ifwatch != NULL) { firc_ifwatch_refresh(d->ifwatch, iface_name); }
 }
 
+static void refresh_wans(struct daemon *d);
+
+static void on_wan_retry(firc_loop_t *loop, void *ud)
+{
+    (void)loop;
+    struct daemon *d = ud;
+    d->wan_timer = 0;
+    refresh_wans(d);
+}
+
+static void refresh_wans(struct daemon *d)
+{
+    if (firc_app_refresh_wans(d->app) || d->wan_timer != 0) { return; }
+    if (firc_loop_add_timer(d->loop, FIRC_WAN_RETRY_MS, 0, on_wan_retry, d, &d->wan_timer) != FIRC_OK) {
+        d->wan_timer = 0;
+    }
+}
+
 static void on_refresh_due(firc_loop_t *loop, void *ud)
 {
     (void)loop;
@@ -913,11 +937,11 @@ static void on_refresh_due(firc_loop_t *loop, void *ud)
         for (size_t i = 0; i < n; i++) { resync(d, names[i]); }
     }
     firc_tunrun_refresh_inbounds(d->tunrun);
-    /* After every interface: a retry's own republish may predate a later interface's refresh. */
     firc_app_republish_resolve_routes(d->app);
     /* Interface changes move neighbours around: re-read the device table now, not at the next tick. */
     bool moved = false;
     if (firc_neighdev_refresh(d->neighdev, d->rtnl, &moved) == FIRC_OK && moved) { neighdev_moved(d); }
+    refresh_wans(d);
 }
 
 static void schedule_refresh(struct daemon *d, const char *iface_name)
@@ -1801,7 +1825,7 @@ int main(int argc, char **argv)
     }
     firc_tunnels_t tunnels = {0};
     bool tunnels_ok = load_tunnels(&tunnels, "starting with no tunnels");
-    /* No group stops the daemon: one that fails is logged and left out. */
+    refresh_wans(&d);
     err = firc_app_start_groups(d.app, tunnels_ok ? &tunnels : NULL);
     if (err != FIRC_OK) {
         firc_tunnels_free(&tunnels);

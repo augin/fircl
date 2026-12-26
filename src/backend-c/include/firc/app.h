@@ -490,6 +490,8 @@ void firc_app_set_device_lookup(firc_app_t *app, firc_devsel_hosts_fn hosts, voi
  * the pass. */
 void firc_app_devices_changed(firc_app_t *app);
 
+bool firc_app_refresh_wans(firc_app_t *app);
+
 /* stages the capture's chain when one runs; every pass does this */
 firc_err_t firc_app_stage_tap(firc_app_t *app);
 
