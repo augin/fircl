@@ -71,8 +71,7 @@ typedef void (*firc_tun_reap_fn)(const char *id, const char *device, pid_t pid, 
    respawn. */
 void firc_tunsup_set_on_reap(firc_tunsup_t *s, firc_tun_reap_fn fn, void *ud);
 
-/* Sets the pool base and prefix length passed as --tcp-pool to kernel-TCP tunnels; len 0 passes none. */
-void firc_tunsup_set_tcp_pool(firc_tunsup_t *s, const uint8_t base[4], uint8_t len);
+void firc_tunsup_set_tcp_pool(firc_tunsup_t *s, const firc_ip_t *base, uint8_t len);
 
 void firc_tunsup_set_check_url(firc_tunsup_t *s, const char *url);
 
