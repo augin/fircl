@@ -10,7 +10,8 @@ ConditionPathExists=!/etc/firc/disabled
 Type=simple
 ExecStart=/usr/bin/fircd
 ExecReload=/bin/kill -HUP $MAINPID
-Restart=on-failure
+# Restart when the daemon ends by itself, including a clean exit.
+Restart=always
 RestartSec=5s
 TimeoutStopSec=30s
 # The self-updater installs a package from a process of this unit while the daemon stops for the swap:
