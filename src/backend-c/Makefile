@@ -134,6 +134,7 @@ NETFILTER_SRCS := \
     src/netfilter/dnat.c \
     src/netfilter/redir.c \
     src/netfilter/mss.c \
+    src/netfilter/keepmark.c \
     src/netfilter/localmark.c \
     src/netfilter/checkroute.c \
     src/netlink/rtnl.c \
