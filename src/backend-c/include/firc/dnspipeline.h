@@ -64,6 +64,7 @@ void firc_dns_pipeline_set_device_resolver(firc_dns_pipeline_t *p, firc_devsel_d
 
 /* Owned by the pipeline; NULL when its allocation failed. Loop thread. */
 firc_recall_t *firc_dns_pipeline_recall(firc_dns_pipeline_t *p);
+firc_recall_t *firc_dns_pipeline_seen(firc_dns_pipeline_t *p);
 /* Whether some group's selector admits `client`; NULL is not covered. */
 bool firc_dns_pipeline_covers(const firc_dns_pipeline_t *p, const firc_ip_t *client);
 

@@ -238,14 +238,24 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+      - name: Upload package artifact 2
+        if: ${{ github.event.release.tag_name == '' && inputs.release_tag == '' && steps.package_outputs.outputs.package_2_path != '' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.package_outputs.outputs.package_2_name }}
+          path: ${{ steps.package_outputs.outputs.package_2_path }}
+          if-no-files-found: error
+          compression-level: 0
+
       - name: Upload package assets to release
         if: ${{ github.event.release.tag_name != '' || inputs.release_tag != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
           PACKAGE_1: ${{ steps.package_outputs.outputs.package_1_path }}
+          PACKAGE_2: ${{ steps.package_outputs.outputs.package_2_path }}
         run: |
-          for package in "$PACKAGE_1"; do
+          for package in "$PACKAGE_1" "$PACKAGE_2"; do
             if [ -n "$package" ]; then
               gh release upload "$RELEASE_TAG" "$package" \
                 --repo "$GITHUB_REPOSITORY" \

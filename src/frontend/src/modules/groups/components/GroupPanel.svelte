@@ -870,6 +870,7 @@
                   rule_id={rule.id}
                   group_id={group.id}
                   isHighlighted={store.isRuleHighlighted(rule.id)}
+                  onselectrules={(ruleId) => dispatch("selectRules", ruleId)}
                   style={i % 2 ? "" : "background-color: var(--bg-light)"}
                 />
               {/each}

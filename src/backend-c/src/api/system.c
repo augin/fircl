@@ -1,4 +1,5 @@
 #include "firc/system.h"
+#include "firc/connections.h"
 
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -103,6 +104,13 @@ static const char *bypass_how_name(uint8_t how) {
     return "addr";
 }
 
+static void push_ip(cJSON *list, const firc_ip_t *ip) {
+    char s[INET6_ADDRSTRLEN];
+    if (list != NULL && ip->len != 0 && inet_ntop(ip->len == 4 ? AF_INET : AF_INET6, ip->b, s, sizeof(s)) != NULL) {
+        cJSON_AddItemToArray(list, cJSON_CreateString(s));
+    }
+}
+
 static void dns_to_json(cJSON *item, const firc_event_dns_t *d) {
     char tmp[16];
     put_ip(item, "client", &d->client);
@@ -118,15 +126,14 @@ static void dns_to_json(cJSON *item, const firc_event_dns_t *d) {
             cJSON_AddStringToObject(g, "name", d->group_name);
         }
     }
-    put_ip(item, "fake", &d->fake);
+    cJSON *fakes = cJSON_AddArrayToObject(item, "fakes");
     cJSON *reals = cJSON_AddArrayToObject(item, "reals");
-    for (uint8_t i = 0; reals != NULL && i < d->n_reals && i < FIRC_EVENT_REALS; i++) {
-        char s[INET6_ADDRSTRLEN];
-        const firc_ip_t *ip = &d->reals[i];
-        if (inet_ntop(ip->len == 4 ? AF_INET : AF_INET6, ip->b, s, sizeof(s)) != NULL) {
-            cJSON_AddItemToArray(reals, cJSON_CreateString(s));
-        }
+    firc_ip_t fake, real;
+    for (size_t i = 0; firc_event_dns_at(d, i, &fake, &real); i++) {
+        push_ip(fakes, &fake);
+        push_ip(reals, &real);
     }
+    if (d->more != 0) { cJSON_AddNumberToObject(item, "more", d->more); }
 }
 
 /* last is absent when the recall has none inside its horizon (FIRC_BYPASS_NOT_ASKED) */
@@ -895,6 +902,7 @@ static void stats_drop(firc_system_ctx_t *ctx) {
 }
 
 void firc_system_close(firc_system_ctx_t *ctx) {
+    firc_conns_close(ctx);
     (void)firc_app_set_dnsstats(ctx->app, NULL, NULL);
     stats_drop(ctx);
     ifaces_read_t *r = ctx->ifaces_read;
@@ -1518,6 +1526,8 @@ void firc_system_register_routes(firc_httpd_t *h, firc_system_ctx_t *ctx) {
     must_route(h, "GET", "/api/v1/system/dnsstats", handle_dnsstats, ctx);
     must_route(h, "GET", "/api/v1/system/hosts", handle_hosts, ctx);
     must_route(h, "GET", "/api/v1/system/pool", handle_pool, ctx);
+    must_route(h, "GET", "/api/v1/system/connections", firc_conns_handle, ctx);
+    must_route(h, "GET", "/api/v1/system/connections/rule", firc_conns_rule_handle, ctx);
     must_route(h, "GET", "/api/v1/system/netfilter", handle_netfilter, ctx);
     must_route(h, "GET", "/api/v1/system/autolist", handle_autolist, ctx);
     must_route(h, "POST", "/api/v1/system/autolist/check", handle_autolist_check, ctx);

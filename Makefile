@@ -54,6 +54,7 @@ BIN_DIR := $(ROOT_DIR)/usr/bin
 ETC_DIR := $(ROOT_DIR)/etc
 LIB_DIR := $(ROOT_DIR)/lib
 USRSHARE_DIR := $(ROOT_DIR)/usr/share
+SHARE_DIR := $(ROOT_DIR)/usr/share
 DEB_CONTROL_DIR := $(ROOT_DIR)/DEBIAN
 
 # Empty CROSS_COMPILE and SYSROOT build host-native, which is right only when TARGET matches the host.
@@ -180,6 +181,7 @@ prepare_files: build
 	mkdir -p "$(BIN_DIR)"
 	cp "$(COMPILE_DIR)/fircd" "$(BIN_DIR)/fircd"
 	install -m 0755 "$(COMPILE_DIR)/tunvless-bin" "$(BIN_DIR)/tunvless"
+	$(MAKE) -C ./src/tunvless licenses LICENSES=$(abspath $(SHARE_DIR))/licenses/firc
 	mkdir -p "$(USRSHARE_DIR)/firc/skins/default"
 	cp -r ./src/frontend/dist/* "$(USRSHARE_DIR)/firc/skins/default"
 	$(call _copy_files,./files/common)

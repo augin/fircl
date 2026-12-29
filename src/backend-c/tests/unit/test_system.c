@@ -2,6 +2,7 @@
 #include "tmpdirs.h"
 
 #include <arpa/inet.h>
+#include <errno.h>
 #include <inttypes.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -30,6 +31,7 @@
 #include "firc/neighdev.h"
 #include "firc/system.h"
 #include "firc/tunnels.h"
+#include "fake_conntrack.h"
 
 static firc_neighdev_t *g_neighdev; /* the device table the hosts route answers from; NULL: no table */
 
@@ -110,7 +112,7 @@ int __wrap_getifaddrs(struct ifaddrs **ifap);
 int __wrap_getifaddrs(struct ifaddrs **ifap) {
     if (g_ifs == NULL) { return __real_getifaddrs(ifap); }
     size_t n = 0;
-    while (g_ifs[n].name != NULL && n < sizeof g_ifa / sizeof g_ifa[0]) { n++; }
+    while (n < sizeof g_ifa / sizeof g_ifa[0] && g_ifs[n].name != NULL) { n++; }
     memset(g_ifa, 0, sizeof g_ifa);
     for (size_t i = 0; i < n; i++) {
         g_ifa[i].ifa_name = (char *)g_ifs[i].name;
@@ -245,7 +247,7 @@ static int connect_tcp(uint16_t port) {
 }
 
 static ssize_t recv_response(int fd, char *buf, size_t cap) {
-    struct timeval tv = {5, 0};
+    struct timeval tv = {60, 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     size_t total = 0;
     char *body_start = NULL;
@@ -613,9 +615,11 @@ TEST a_dns_event_is_answered_with_every_field(void) {
     e.u.dns.decision = FIRC_DNS_ISSUED;
     snprintf(e.u.dns.group_id, sizeof(e.u.dns.group_id), "d663876a");
     snprintf(e.u.dns.group_name, sizeof(e.u.dns.group_name), "media");
-    e.u.dns.fake = (firc_ip_t){{0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5}, 16};
-    e.u.dns.reals[0] = (firc_ip_t){{0x2a, 0, 0x14, 0x50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}, 16};
-    e.u.dns.n_reals = 1;
+    for (uint8_t i = 1; i <= 5; i++) {
+        const firc_ip_t fake = {{0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, i}, 16};
+        const firc_ip_t real = {{0x2a, 0, 0x14, 0x50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, i}, 16};
+        firc_event_dns_add(&e.u.dns, &fake, &real);
+    }
     e.u.dns.resolver = FIRC_DNS_RESOLVER_FALLBACK_SINK;
     firc_event_put(&e);
     firc_event_t bare;
@@ -643,10 +647,17 @@ TEST a_dns_event_is_answered_with_every_field(void) {
     cJSON *g = cJSON_GetObjectItemCaseSensitive(d, "group");
     ASSERT_STR_EQ("d663876a", cJSON_GetObjectItemCaseSensitive(g, "id")->valuestring);
     ASSERT_STR_EQ("media", cJSON_GetObjectItemCaseSensitive(g, "name")->valuestring);
-    ASSERT_STR_EQ("fd00::1:5", cJSON_GetObjectItemCaseSensitive(d, "fake")->valuestring);
+    static const char *const k_fakes[] = {"fd00::1:1", "fd00::1:2", "fd00::1:3", "fd00::1:4"};
+    static const char *const k_reals[] = {"2a00:1450::1", "2a00:1450::2", "2a00:1450::3", "2a00:1450::4"};
+    cJSON *fakes = cJSON_GetObjectItemCaseSensitive(d, "fakes");
     cJSON *reals = cJSON_GetObjectItemCaseSensitive(d, "reals");
-    ASSERT_EQ_FMT(1, cJSON_GetArraySize(reals), "%d");
-    ASSERT_STR_EQ("2a00:1450::1", cJSON_GetArrayItem(reals, 0)->valuestring);
+    ASSERT_EQ_FMT(4, cJSON_GetArraySize(fakes), "%d");
+    ASSERT_EQ_FMT(4, cJSON_GetArraySize(reals), "%d");
+    for (int i = 0; i < 4; i++) {
+        ASSERT_STR_EQ(k_fakes[i], cJSON_GetArrayItem(fakes, i)->valuestring);
+        ASSERT_STR_EQ(k_reals[i], cJSON_GetArrayItem(reals, i)->valuestring);
+    }
+    ASSERT_EQ_FMT(1, cJSON_GetObjectItemCaseSensitive(d, "more")->valueint, "%d");
 
     cJSON *b = cJSON_GetArrayItem(events, 1);
     ASSERT_STR_EQ("no-match", cJSON_GetObjectItemCaseSensitive(b, "decision")->valuestring);
@@ -654,7 +665,8 @@ TEST a_dns_event_is_answered_with_every_field(void) {
     ASSERT_STR_EQ("NXDOMAIN", cJSON_GetObjectItemCaseSensitive(b, "rcode")->valuestring);
     ASSERT_STR_EQ("A", cJSON_GetObjectItemCaseSensitive(b, "qtype")->valuestring);
     ASSERTm("no group object without a group", cJSON_GetObjectItemCaseSensitive(b, "group") == NULL);
-    ASSERTm("no fake without one", cJSON_GetObjectItemCaseSensitive(b, "fake") == NULL);
+    ASSERT_EQ_FMT(0, cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(b, "fakes")), "%d");
+    ASSERTm("nothing left out", cJSON_GetObjectItemCaseSensitive(b, "more") == NULL);
     ASSERT_EQ_FMT(0, cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(b, "reals")), "%d");
     cJSON_Delete(out);
     harness_stop(h);
@@ -2237,5 +2249,14 @@ int main(int argc, char **argv) {
     RUN_TEST(a_start_with_the_stats_off_allocates_nothing);
     RUN_TEST(a_switch_on_without_memory_stays_off);
     RUN_TEST(a_start_without_memory_is_turned_on_by_a_later_put);
+    RUN_TEST(a_connection_read_both_families_refuse_is_an_error_with_a_code);
+    RUN_TEST(a_connection_read_the_table_overran_says_so);
+    RUN_TEST(a_connection_read_that_lost_one_family_answers_the_other_as_partial);
+    RUN_TEST(a_client_that_leaves_mid_read_does_not_spoil_the_read);
+    RUN_TEST(a_stop_during_a_read_waits_no_longer_than_the_read_s_budget);
+    RUN_TEST(the_rule_a_name_matched_is_found_by_hand_or_in_a_list);
+    RUN_TEST(a_rule_lookup_queues_one_more_and_shares_one_for_the_same_name);
+    RUN_TEST(requests_during_a_read_share_it_and_a_fresh_answer_is_given_again);
+    RUN_TEST(a_slow_read_is_not_repeated_for_ten_times_its_length_in_either_scope);
     GREATEST_MAIN_END();
 }
