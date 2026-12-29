@@ -21,7 +21,6 @@ typedef struct firc_system_ctx {
     struct firc_neighdev *neighdev; /* the system's device table; NULL: /system/hosts reports none */
     firc_app_t *app;
     const char *config_path; /* NULL makes a save a no-op write (still 200) */
-    const char *config_version;
     const char *init_script; /* NULL is FIRC_INIT_SCRIPT; a test gives a stand-in */
     bool self_restart_disabled;
     int64_t restart_started_ms; /* monotonic ms a restart was asked for, 0 if none; loop thread only */
