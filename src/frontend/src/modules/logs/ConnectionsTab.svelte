@@ -37,7 +37,7 @@
     type RuleAnswer,
     type SortBy,
   } from "./connections";
-  import { deviceNames, namedHosts } from "./journal";
+  import { deviceNames } from "./journal";
 
   let { active = false, narrow = false }: { active?: boolean; narrow?: boolean } = $props();
 
@@ -74,10 +74,8 @@
   let lastShape = "";
 
   const live = $derived(active && visible);
-  const names = $derived(deviceNames(namedHosts(hosts.list, hosts.peers)));
-  const macs = $derived(
-    new Map(hosts.list.filter((h) => h.mac && h.name).map((h) => [h.mac.toLowerCase(), h.name])),
-  );
+  const names = $derived(deviceNames(hosts.list));
+  const macs = $derived(new Map<string, string>());
   const rows = $derived(data ? toRows(data.connections, speed, names, macs, t) : []);
   const hold = $derived(
     pointerIn ||

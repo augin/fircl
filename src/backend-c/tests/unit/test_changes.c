@@ -912,52 +912,6 @@ TEST tunnels_change_when_a_fallback_goes_down(void)
     PASS();
 }
 
-static firc_opkgtun_seen_t g_seen;
-
-static size_t seen_of(firc_opkgtun_seen_t *out, size_t cap, uint32_t *swept, void *ud)
-{
-    int fd = *(int *)ud;
-    char buf[8];
-    while (read(fd, buf, sizeof buf) > 0) {
-    }
-    *swept = 0;
-    out[0] = g_seen;
-    return cap > 0 ? 1 : 0;
-}
-
-static void no_want(const firc_opkgtun_want_t *w, size_t n, void *ud)
-{
-    (void)w;
-    (void)n;
-    (void)ud;
-}
-
-static void no_call(void *ud) { (void)ud; }
-
-TEST tunnels_change_with_the_record_the_router_keeps(void)
-{
-    ASSERT(up());
-    int p[2];
-    ASSERT_EQ(0, pipe2(p, O_NONBLOCK | O_CLOEXEC));
-    g_seen = (firc_opkgtun_seen_t){.name = "OpkgTun0", .state = FIRC_OPKG_PENDING};
-    const firc_tunrun_router_t r = {.want = no_want, .seen = seen_of, .sweep = no_call, .pass = no_call, .fd = p[0],
-                                    .ud = &p[0]};
-    firc_tunrun_set_router(hx.tun.run, &r);
-    ASSERT(apply("tunnels:\n  - id: a\n    device: opkgtun0\n    enable: false\n    sources:\n      - id: 0000000a\n"
-                 "        link: \"" LINK_A "\"\n"));
-    pump(200);
-    uint64_t was = value(FIRC_CHANGES_TUNNELS);
-    g_seen.state = FIRC_OPKG_FAILED;
-    snprintf(g_seen.error, sizeof g_seen.error, "no answer");
-    ASSERT_EQ(1, write(p[1], "x", 1));
-    bool moved = settles(&was, true);
-    firc_tunrun_set_router(hx.tun.run, NULL);
-    close(p[0]);
-    close(p[1]);
-    ASSERT(moved);
-    PASS();
-}
-
 TEST tunnels_change_with_the_groups_they_list(void)
 {
     ASSERT(up());
@@ -1666,7 +1620,6 @@ SUITE(changes)
     RUN_TEST(tunnels_change_when_the_active_node_is_another_one_of_the_same_name);
     RUN_TEST(tunnels_change_with_a_row_of_a_node);
     RUN_TEST(tunnels_change_when_a_fallback_goes_down);
-    RUN_TEST(tunnels_change_with_the_record_the_router_keeps);
     RUN_TEST(tunnels_change_with_the_groups_they_list);
     RUN_TEST(tunnels_change_with_the_segments_kernel_tcp_skips_and_a_probe_under_way);
     RUN_TEST(tunnels_do_not_change_with_traffic);

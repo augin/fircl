@@ -353,13 +353,6 @@ static size_t table_device(const firc_ip_t *client, firc_ip_t *out, size_t cap, 
     return 0;
 }
 
-static bool policy_of_all(const char *policy, const firc_ip_t *client, void *ud) {
-    (void)policy;
-    (void)client;
-    (void)ud;
-    return true;
-}
-
 TEST the_chain_as_written_decides_which_devices_are_steered(void) {
     static firc_nf_source_t addr = {.kind = FIRC_NF_SRC_ADDR, .family = 4, .prefix = 32, .addr = {192, 168, 1, 10}};
     static firc_nf_source_t other = {.kind = FIRC_NF_SRC_ADDR, .family = 4, .prefix = 32, .addr = {192, 168, 1, 11}};
@@ -412,28 +405,6 @@ TEST the_chain_as_written_decides_which_devices_are_steered(void) {
         ASSERT_EQ_FMTm(k[i].name, (size_t)(k[i].is == UNSURE), f.unsure, "%zu");
         down(&f);
     }
-    PASS();
-}
-
-TEST a_policy_in_the_selector_is_asked_of_the_table(void) {
-    static firc_nf_source_t mark = {.kind = FIRC_NF_SRC_MARK, .mark = 0xffffaaa};
-    static const char *const deny[] = {"policy:tv"};
-    fx_t f;
-    ASSERT(up(&f));
-    firc_devsel_t *sel = NULL;
-    ASSERT_EQ(FIRC_OK, firc_devsel_compile(NULL, 0, deny, 1, &sel));
-    firc_nf_devices_t d = {.active = true, .allow_all = true, .deny = &mark, .n_deny = 1};
-    f.group[0].devices = sel;
-    f.group[0].rendered = &d;
-    f.m.device = table_device;
-    f.m.ud = (void *)k_pc;
-    f.m.policy = policy_of_all;
-    flow4(&f, k_pc, k_covered, k_wan, 0);
-    ASSERT_EQ_FMT((size_t)0, swept(&f), "%zu");
-    f.m.policy = NULL;
-    ASSERT_EQ_FMT((size_t)1, swept(&f), "%zu");
-    firc_devsel_free(sel);
-    down(&f);
     PASS();
 }
 
@@ -538,7 +509,6 @@ int main(int argc, char **argv) {
     RUN_TEST(a_device_the_selector_leaves_out_keeps_its_flows);
     RUN_TEST(a_group_that_goes_by_the_wan_itself_owns_its_flows);
     RUN_TEST(the_chain_as_written_decides_which_devices_are_steered);
-    RUN_TEST(a_policy_in_the_selector_is_asked_of_the_table);
     RUN_TEST(a_device_the_first_group_does_not_take_belongs_to_the_next);
     RUN_TEST(an_address_the_wan_and_the_group_share_says_nothing);
     RUN_TEST(a_client_at_the_far_end_of_a_link_is_a_lan_client);

@@ -345,11 +345,6 @@ static void teardown(void *ud)
     unsetenv("FAKE_EVENTS");
     unsetenv("FAKE_ASK_1");
     unsetenv("FAKE_ASK_2");
-    if (g_rt.open) {
-        close(g_rt.p[0]);
-        close(g_rt.p[1]);
-        g_rt.open = false;
-    }
     tmpdirs_sweep();
 }
 

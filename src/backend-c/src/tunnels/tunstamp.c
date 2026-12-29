@@ -23,15 +23,6 @@ uint64_t firc_tunstamp_state(uint64_t h, const firc_tun_state_t *st)
     return h;
 }
 
-uint64_t firc_tunstamp_router(uint64_t h, const firc_opkgtun_seen_t *r)
-{
-    h = firc_stamp_num(h, (uint64_t)r->state);
-    h = firc_stamp_num(h, r->saved);
-    h = firc_stamp_str(h, r->error);
-    h = firc_stamp_num(h, (uint64_t)r->policies);
-    return firc_stamp_str(h, r->pol_error);
-}
-
 uint64_t firc_tunstamp_node(uint64_t h, const firc_tun_node_t *r)
 {
     h = firc_stamp_str(h, r->key);

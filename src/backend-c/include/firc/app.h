@@ -488,6 +488,7 @@ uint64_t firc_app_capture_stamp(const firc_app_t *app);
 /* the device table a mac:-named selector is matched with, for the capture's judgement; must match the DNS
  * pipeline's */
 void firc_app_set_device_resolver(firc_app_t *app, firc_devsel_device_fn device, void *ud);
+void firc_app_device_resolver(const firc_app_t *app, firc_devsel_device_fn *device, void **ud);
 
 /* the packet path's selector lookups, wired in before the groups start; without them a mac: entry marks nothing */
 void firc_app_set_device_lookup(firc_app_t *app, firc_devsel_hosts_fn hosts, void *ud);
@@ -498,7 +499,6 @@ void firc_app_set_device_lookup(firc_app_t *app, firc_devsel_hosts_fn hosts, voi
 void firc_app_devices_changed(firc_app_t *app);
 
 bool firc_app_refresh_wans(firc_app_t *app);
-void firc_app_take_levels(firc_app_t *app, firc_kn_aliases_t *levels);
 
 /* stages the capture's chain when one runs; every pass does this */
 firc_err_t firc_app_stage_tap(firc_app_t *app);

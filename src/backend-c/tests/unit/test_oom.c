@@ -381,7 +381,7 @@ TEST a_patch_whose_republish_fails_leaves_no_snapshot_on_the_dropped_index(void)
         if (snap == NULL) { failed++; }
         if (!dangling && snap != NULL) {
             const firc_group_snapshot_t *owner =
-                firc_ruleset_snapshot_owner(snap, "a.ads.example.com", NULL, NULL, NULL, NULL, NULL);
+                firc_ruleset_snapshot_owner(snap, "a.ads.example.com", NULL, NULL, NULL, NULL);
             ASSERT_EQ(firc_sub_rules_enable(rules, 0), owner != NULL);
         }
         firc_app_destroy(app);

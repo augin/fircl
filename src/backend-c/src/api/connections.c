@@ -13,7 +13,6 @@
 
 #include "firc/app.h"
 #include "firc/json.h"
-#include "firc/keenetic_policy.h"
 #include "firc/ktcp.h"
 #include "firc/logrep.h"
 #include "firc/mark.h"
@@ -447,12 +446,15 @@ static char *body_for(conns_t *c, bool all, int *status) {
                                                     ? c->asks[i].n
                                                     : 0};
     }
+    firc_devsel_device_fn device = NULL;
+    void *device_ud = NULL;
+    firc_app_device_resolver(ctx->app, &device, &device_ud);
     firc_conns_in_t in = {.v = c->v, .n = c->n, .locals = c->locals, .n_locals = c->n_locals,
                           .groups = groups, .n_groups = k, .tunnels = tunnels, .n_tunnels = c->n_asks,
                           .pool = ctx->pool, .recall = firc_app_recall(ctx->app), .seen = firc_app_seen(ctx->app),
-                          .device = ctx->policies != NULL ? firc_kn_policies_device : NULL,
-                          .device_ud = ctx->policies, .node_at = node_at, .run = ctx->tunrun, .all = all,
-                          .partial = c->partial, .cap = FIRC_CONNS_CAP, .took_ms = c->dump_ms, .at = c->at};
+                          .device = device, .device_ud = device_ud, .node_at = node_at, .run = ctx->tunrun,
+                          .all = all, .partial = c->partial, .cap = FIRC_CONNS_CAP, .took_ms = c->dump_ms,
+                          .at = c->at};
     cJSON *o = groups != NULL ? firc_conns_json(&in) : NULL;
     free(groups);
     char *text = o != NULL ? firc_json_dump(o) : NULL;

@@ -2962,11 +2962,7 @@ uint64_t firc_tunrun_stamp(const firc_tunrun_t *t)
     uint64_t h = firc_stamp_bytes(FIRC_STAMP_START, t->cur.file_sha, sizeof t->cur.file_sha);
     for (size_t i = 0; i < n && i < FIRC_TUN_MAX; i++) {
         const char *id = t->cur.t[i].id;
-        firc_opkgtun_seen_t r;
         h = firc_tunstamp_state(h, &st[i]);
-        if (firc_tunrun_router_of(t, id, &r)) {
-            h = firc_tunstamp_router(h, &r);
-        }
         h = firc_stamp_num(h, firc_tunrun_fallback_up(t, id));
         const firc_tun_nodes_t *rows = firc_tunrun_nodes(t, id);
         for (size_t k = 0; rows != NULL && k < rows->n; k++) {

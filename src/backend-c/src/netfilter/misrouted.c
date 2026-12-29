@@ -186,7 +186,7 @@ static admits_t admits(const firc_misrouted_t *m, const firc_misrouted_group_t *
     }
     if (!listed && !may_allow) { return ADMITS_NO; }
     if (!listed || may_deny) { return ADMITS_UNSURE; }
-    bool allowed = g->devices == NULL || firc_devsel_allows(g->devices, &c->addr, m->policy, m->device, m->ud);
+    bool allowed = g->devices == NULL || firc_devsel_allows(g->devices, &c->addr, m->device, m->ud);
     return allowed ? ADMITS_YES : ADMITS_NO;
 }
 

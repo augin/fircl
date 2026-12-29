@@ -32,7 +32,6 @@ typedef struct {
     const firc_nf_wans_t *wans;
     const firc_nf_nets_t *nets;
     const firc_fakeip_t *pool;
-    firc_devsel_policy_fn policy;
     firc_devsel_device_fn device;
     void *ud;
 } firc_misrouted_t;

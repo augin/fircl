@@ -251,8 +251,6 @@ struct firc_app {
     firc_nf_wans_t wans;
     firc_nf_nets_t nets;
     bool nets_full, no_addrtype_said;
-    firc_kn_aliases_t levels;
-    bool levels_known;
     firc_logrep_t wans_unread;
     bool running;
 
@@ -1954,7 +1952,7 @@ firc_app_t *firc_app_create(const firc_app_deps_t *deps) {
     app->tap_iface_index = deps->iface_index != NULL ? deps->iface_index : if_nametoindex;
     app->tap_seconds = deps->capture_seconds > 0 ? deps->capture_seconds : FIRC_CAPTURE_SECONDS;
     app->mono_ms = deps->mono_ms != NULL ? deps->mono_ms : real_mono_ms;
-    app->misrouted_wait_ms = (FIRC_KN_POLICY_REFRESH_SECS + 5u) * 1000u;
+    app->misrouted_wait_ms = 35u * 1000u;
     app->wall_s = deps->wall_s != NULL ? deps->wall_s : real_wall_s;
     app->proxy = deps->proxy;
     app->doh = deps->doh;
@@ -2039,7 +2037,6 @@ void firc_app_destroy(firc_app_t *app) {
     firc_app_stop_netfilter_committer(app); /* nothing below is safe while a rebuild can still read the registry */
     firc_cfjobs_free(app->cf_jobs);
     app->cf_jobs = NULL;
-    firc_kn_aliases_free(&app->levels);
     firc_cftable_free(app->cf);
     app->cf = NULL;
     free(app->cf_groups);
@@ -5370,6 +5367,11 @@ void firc_app_set_device_resolver(firc_app_t *app, firc_devsel_device_fn device,
     app->tap_resolver_ud = ud;
 }
 
+void firc_app_device_resolver(const firc_app_t *app, firc_devsel_device_fn *device, void **ud) {
+    if (device != NULL) { *device = app != NULL ? app->tap_device : NULL; }
+    if (ud != NULL) { *ud = app != NULL ? app->tap_resolver_ud : NULL; }
+}
+
 firc_err_t firc_app_stage_autolist(firc_app_t *app) {
     if (app == NULL || !app->al_on) { return FIRC_OK; }
     const char *prefix = app->cfg->app.netfilter.iptables.chain_prefix;
@@ -6726,14 +6728,14 @@ static bool iface_own(void *ud, const char *iface, bool peer) {
     for (size_t i = 0; i < o->wans->n; i++) {
         if (strcmp(o->wans->name[i], iface) == 0) { return false; }
     }
-    bool listed_own = peer ? !firc_kn_aliases_public(&o->app->levels, iface) : firc_kn_aliases_own(&o->app->levels, iface);
-    return listed_own && tun_dev(o->app, iface) < 0;
+    (void)peer;
+    /* This port has no router security levels: every non-WAN, non-tunnel interface is an own network. */
+    return tun_dev(o->app, iface) < 0;
 }
 
 static firc_err_t nets_read(const firc_app_t *app, const firc_nf_wans_t *wans, firc_nf_nets_t *out, bool *fit) {
     memset(out, 0, sizeof(*out));
     *fit = true;
-    if (!app->levels_known) { return FIRC_OK; }
     firc_ifaddr_t *addrs = NULL;
     size_t n = 0;
     firc_err_t err = firc_ifaddr_list(&addrs, &n);
@@ -6741,13 +6743,6 @@ static firc_err_t nets_read(const firc_app_t *app, const firc_nf_wans_t *wans, f
     if (err == FIRC_OK) { err = firc_nf_nets_from(addrs, n, iface_own, &o, app->pool, out, fit); }
     free(addrs);
     return err;
-}
-
-void firc_app_take_levels(firc_app_t *app, firc_kn_aliases_t *levels) {
-    firc_kn_aliases_free(&app->levels);
-    app->levels = *levels;
-    app->levels_known = true;
-    *levels = (firc_kn_aliases_t){0};
 }
 
 static bool any_wide(const firc_app_t *app, const firc_nf_nets_t *nets) {
@@ -7238,7 +7233,7 @@ static void sweep_misrouted_flows(firc_app_t *app, uint64_t marks) {
     if (app->ct == NULL || marks == app->marks_swept || app->n_rulesets == 0) { return; }
     if (marks != app->marks_owed) { app->misrouted_retried = app->misrouted_asked = false; }
     app->marks_owed = marks;
-    firc_misrouted_t m = {.wans = &app->wans, .nets = &app->nets, .pool = app->pool, .policy = app->tap_policy,
+    firc_misrouted_t m = {.wans = &app->wans, .nets = &app->nets, .pool = app->pool,
                           .device = app->tap_device, .ud = app->tap_resolver_ud};
     firc_misrouted_group_t *groups = calloc(app->n_rulesets, sizeof(*groups));
     firc_ifaddr_t *addrs = NULL;

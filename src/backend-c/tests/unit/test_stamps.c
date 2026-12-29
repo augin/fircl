@@ -101,22 +101,6 @@ TEST the_state_of_a_tunnel(void)
     PASS();
 }
 
-static uint64_t router(const void *v) { return firc_tunstamp_router(FIRC_STAMP_START, v); }
-
-TEST what_the_router_says_of_a_tunnel(void)
-{
-    static const field_t f[] = {
-        IN(firc_opkgtun_seen_t, state),      IN(firc_opkgtun_seen_t, saved),       IN(firc_opkgtun_seen_t, error),
-        IN(firc_opkgtun_seen_t, policies),   IN(firc_opkgtun_seen_t, pol_error),   OUT(firc_opkgtun_seen_t, name),
-        OUT(firc_opkgtun_seen_t, rechecked), OUT(firc_opkgtun_seen_t, turned),     OUT(firc_opkgtun_seen_t, toggled),
-        OUT(firc_opkgtun_seen_t, router_up), OUT(firc_opkgtun_seen_t, removing),   OUT(firc_opkgtun_seen_t, route),
-        OUT(firc_opkgtun_seen_t, route_reads), OUT(firc_opkgtun_seen_t, route_adds),
-    };
-    firc_opkgtun_seen_t v = {.name = "OpkgTun1", .error = "e", .pol_error = "p"};
-    ASSERT_EQ(NULL, WRONG(router, v, f));
-    PASS();
-}
-
 static uint64_t node(const void *v) { return firc_tunstamp_node(FIRC_STAMP_START, v); }
 
 TEST a_node_row(void)
@@ -306,7 +290,6 @@ SUITE(stamps)
     RUN_TEST(a_text_keeps_its_value_when_only_a_time_or_a_size_moves);
     RUN_TEST(a_text_moves_with_any_other_number_or_word);
     RUN_TEST(the_state_of_a_tunnel);
-    RUN_TEST(what_the_router_says_of_a_tunnel);
     RUN_TEST(a_node_row);
     RUN_TEST(the_check_of_a_node);
     RUN_TEST(the_speed_of_a_node);
