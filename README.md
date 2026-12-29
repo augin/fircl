@@ -25,7 +25,7 @@
 firc — продолжение форка [MagiTrickle](https://magitrickle.dev), переписанного [dan0102dan](https://github.com/dan0102dan) на C. Маршрутизация устроена принципиально иначе; общим с исходным проектом сейчас остаётся в основном дизайн веб-интерфейса.
 
 <p align="center">
-  <img src="img/main_screenshot.png" alt="firc WebUI"/>
+  <img src="img/ui-connections.png" alt="firc WebUI: connections"/>
 </p>
 
 ## Как это работает
