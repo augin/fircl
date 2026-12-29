@@ -5189,41 +5189,6 @@ paths:
       summary: 'The rule a name matches'
       tags:
       - system
-  /api/v1/system/policies:
-    get:
-      description: >-
-        The policies this router has -- so the device selector offers a choice
-        instead of taking `policy:<name>` blind: a name the firmware does not
-        have matches nobody. A policy without devices is listed too. An empty
-        list is an answer, not an error: the router may have no policies, and
-        before the first firmware read the list is empty.
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/types.PoliciesRes'
-      summary: 'Router policies'
-      tags:
-      - system
-  /api/v1/system/resolvers:
-    get:
-      description: >-
-        The DNS servers the firmware bound to interfaces (`ip name-server ...
-        on <interface>`), by kernel interface name -- hints for a group's own
-        DNS. An empty list is an answer: before the first firmware read it is
-        empty, and interfaces may have no DNS of their own.
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/types.ResolversRes'
-      summary: 'Interface DNS from the firmware'
-      tags:
-      - system
   /api/v1/system/netfilter:
     get:
       description: >-
