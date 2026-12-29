@@ -74,8 +74,23 @@
   let lastShape = "";
 
   const live = $derived(active && visible);
-  const names = $derived(deviceNames(hosts.list));
-  const macs = $derived(new Map<string, string>());
+  type NamedHost = { mac: string; ip: string; ip6?: string[]; name?: string };
+  const named = $derived(hosts.list as NamedHost[]);
+  const names = $derived(
+    new Map<string, string>([
+      ...deviceNames(hosts.list),
+      ...named.flatMap((h) =>
+        h.name
+          ? [h.ip, ...(h.ip6 ?? [])]
+              .filter(Boolean)
+              .map((a) => [a.toLowerCase(), h.name!] as [string, string])
+          : [],
+      ),
+    ]),
+  );
+  const macs = $derived(
+    new Map(named.filter((h) => h.mac && h.name).map((h) => [h.mac.toLowerCase(), h.name!])),
+  );
   const rows = $derived(data ? toRows(data.connections, speed, names, macs, t) : []);
   const hold = $derived(
     pointerIn ||
