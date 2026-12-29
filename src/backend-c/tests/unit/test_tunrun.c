@@ -188,6 +188,8 @@ static void fx_down(fx_t *f)
 
 static void kx_reset(void);
 
+static size_t slurp(const char *path, char *buf, size_t cap);
+
 static void teardown(void *ud)
 {
     (void)ud;
@@ -202,6 +204,9 @@ static void teardown(void *ud)
     g_watch_pid = 0;
     unsetenv("FAKE_STUBBORN_DEV");
     if (g_fx != NULL) {
+        char buf[2048];
+        size_t n = slurp(g_fx->starts, buf, sizeof buf);
+        fprintf(stderr, "starts, %zu bytes:\n%s\n", n, buf);
         fx_down(g_fx);
     }
     while (waitpid(-1, NULL, WNOHANG) > 0) {
@@ -300,10 +305,19 @@ static int run_until_starts(fx_t *f, const char *dev, int want, int ms)
     return starts_of(f, dev);
 }
 
+static int signal_child(pid_t pid, int sig)
+{
+    if (pid <= 0) {
+        errno = ESRCH;
+        return -1;
+    }
+    return kill(pid, sig);
+}
+
 static void on_record(const fake_rtnl_msg_t *m, void *ud)
 {
     (void)ud;
-    bool alive = g_watch_pid > 0 && kill(g_watch_pid, 0) == 0;
+    bool alive = g_watch_pid > 0 && signal_child(g_watch_pid, 0) == 0;
     if (m->type == RTM_DELRULE && (g_watch_mark == 0 || m->mark == g_watch_mark) && alive) {
         g_dels_while_alive++;
     }
@@ -483,10 +497,9 @@ TEST quiet_events_write_no_line(void)
 
 static int journal_count(const char *source, const char *text);
 
-/* catches: a tunnel whose uplink was never written started anyway, leaving by the main route, or the refusal journalled as fircd's */
 TEST a_failed_uplink_is_not_started_until_a_reload_writes_it(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, IFF_UP));
     firc_event_reset_for_test();
     const spec_t s[] = {{"a", 0, FIRC_UPLINK_IFACE, "lo", false}, {"b", 1, FIRC_UPLINK_AUTO, NULL, false}};
@@ -503,10 +516,9 @@ TEST a_failed_uplink_is_not_started_until_a_reload_writes_it(void)
     PASS();
 }
 
-/* catches: a field allocated for an uplink whose rule failed staying reserved, so a group gets the next one */
 TEST a_failed_uplink_gives_its_mark_field_back(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, IFF_UP | IFF_POINTOPOINT));
     const spec_t s[] = {{"a", 0, FIRC_UPLINK_IFACE, "lo", false}};
     fake_rtnl_fail_next_of(f.kernel, RTM_NEWRULE, EPERM);
@@ -530,10 +542,9 @@ static int uplink_ok_of(fx_t *f, const char *id)
     return -1;
 }
 
-/* catches: uplink_ok stuck at true while the uplink device is down, or not raised when the route is written */
 TEST uplink_ok_follows_the_uplink_route(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, 0));
     const spec_t s[] = {{"a", 0, FIRC_UPLINK_IFACE, "lo", false}, {"b", 1, FIRC_UPLINK_AUTO, NULL, false}};
     apply(&f, s, 2);
@@ -550,10 +561,9 @@ TEST uplink_ok_follows_the_uplink_route(void)
     PASS();
 }
 
-/* catches: an uplink whose default route failed keeping its rule (and its mark field) */
 TEST a_failed_default_route_takes_the_rule_back(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, IFF_UP | IFF_POINTOPOINT));
     const spec_t s[] = {{"a", 0, FIRC_UPLINK_IFACE, "lo", false}};
     fake_rtnl_fail_after_of(f.kernel, RTM_NEWROUTE, EPERM, 2);
@@ -567,10 +577,9 @@ TEST a_failed_default_route_takes_the_rule_back(void)
     PASS();
 }
 
-/* catches: a removed tunnel's rule deleted while its tunvless still runs, or its field still held after */
 TEST a_removed_tunnel_gives_back_its_rule_and_field_once_reaped(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, IFF_UP | IFF_POINTOPOINT));
     const spec_t two[] = {{"x", 0, FIRC_UPLINK_IFACE, "lo", false}, {"a", 1, FIRC_UPLINK_IFACE, "lo", false}};
     apply(&f, two, 2);
@@ -611,10 +620,9 @@ static uint32_t field_of(fx_t *f, const char *owner)
     return q.field;
 }
 
-/* catches: a restarted daemon handing a tunnel a fresh field instead of the one the field map kept for it */
 TEST a_restart_gives_a_tunnel_the_field_it_had(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, IFF_UP | IFF_POINTOPOINT));
     ASSERT_EQ(FIRC_OK, firc_rtnl_seed_mark_field(f.rtnl, "tun:a", 3));
     const spec_t s[] = {{"a", 0, FIRC_UPLINK_IFACE, "lo", false}};
@@ -627,7 +635,7 @@ TEST a_restart_gives_a_tunnel_the_field_it_had(void)
 
 TEST an_orphan_dfb_field_is_forgotten_at_apply(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, IFF_UP | IFF_POINTOPOINT));
     ASSERT_EQ(FIRC_OK, firc_rtnl_seed_mark_field(f.rtnl, "dfb:x", 1));
     ASSERT_EQ(FIRC_OK, firc_rtnl_seed_mark_field(f.rtnl, "tun:x", 2));
@@ -639,10 +647,9 @@ TEST an_orphan_dfb_field_is_forgotten_at_apply(void)
     PASS();
 }
 
-/* catches: a field the map kept for a tunnel since deleted, disabled or set to auto staying reserved for ever */
 TEST an_apply_frees_seeded_fields_no_tunnel_holds(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, IFF_UP | IFF_POINTOPOINT));
     ASSERT_EQ(FIRC_OK, firc_rtnl_seed_mark_field(f.rtnl, "tun:gone", 1));
     ASSERT_EQ(FIRC_OK, firc_rtnl_seed_mark_field(f.rtnl, "tun:b", 2));
@@ -665,10 +672,9 @@ TEST an_apply_frees_seeded_fields_no_tunnel_holds(void)
     PASS();
 }
 
-/* catches: a removed tunnel's field leaving the map while its tunvless still sends with that mark */
 TEST a_removed_tunnel_keeps_its_field_in_the_map_until_reaped(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, IFF_UP | IFF_POINTOPOINT));
     const spec_t one[] = {{"a", 0, FIRC_UPLINK_IFACE, "lo", false}};
     apply(&f, one, 1);
@@ -685,10 +691,9 @@ TEST a_removed_tunnel_keeps_its_field_in_the_map_until_reaped(void)
     PASS();
 }
 
-/* catches: a tunnel back before its old child was reaped losing its rule to that reap */
 TEST a_tunnel_back_before_the_reap_keeps_its_uplink(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, IFF_UP | IFF_POINTOPOINT));
     const spec_t one[] = {{"a", 0, FIRC_UPLINK_IFACE, "lo", false}};
     apply(&f, one, 1);
@@ -717,7 +722,7 @@ static void holders_cb(firc_loop_t *loop, void *ud)
     if (!h->killed) {
         h->killed = true;
         h->dels_before_kill = count(h->f, RTM_DELRULE, 0, FIRC_RULE_PRIORITY_TUNNEL, AF_INET);
-        kill(h->first, SIGKILL);
+        signal_child(h->first, SIGKILL);
     }
     if ((h->killed && count(h->f, RTM_DELRULE, 0, FIRC_RULE_PRIORITY_TUNNEL, AF_INET) > 0) || now_ms() >= h->deadline) {
         firc_loop_stop(loop);
@@ -736,7 +741,7 @@ static void run_holders(fx_t *f, holders_t *h)
 
 TEST removed_twice_keeps_the_rule_while_the_first_child_lives(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, IFF_UP | IFF_POINTOPOINT));
     setenv("FAKE_STUBBORN_DEV", "tunvless0", 1);
     const spec_t x[] = {{"x", 0, FIRC_UPLINK_IFACE, "lo", false}};
@@ -749,7 +754,7 @@ TEST removed_twice_keeps_the_rule_while_the_first_child_lives(void)
     apply(&f, x, 1);
     apply(&f, NULL, 0);
     ASSERT_EQ_FMT((size_t)0, count(&f, RTM_DELRULE, 0, FIRC_RULE_PRIORITY_TUNNEL, 0), "%zu");
-    ASSERT_EQ(0, kill(p1, 0));
+    ASSERT_EQ(0, signal_child(p1, 0));
     holders_t h = {.first = p1};
     run_holders(&f, &h);
     ASSERT_EQ_FMT((size_t)0, h.dels_before_kill, "%zu");
@@ -759,10 +764,9 @@ TEST removed_twice_keeps_the_rule_while_the_first_child_lives(void)
     PASS();
 }
 
-/* catches: an uplink moved between interfaces through remove and apply (a window on main) or left on the old one */
 TEST moving_an_uplink_keeps_the_rule_and_moves_the_default(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, IFF_UP | IFF_POINTOPOINT));
     const spec_t lo[] = {{"a", 0, FIRC_UPLINK_IFACE, "lo", false}};
     apply(&f, lo, 1);
@@ -777,10 +781,9 @@ TEST moving_an_uplink_keeps_the_rule_and_moves_the_default(void)
     PASS();
 }
 
-/* catches: a disabled tunnel holding a rule, a table and a mark field */
 TEST a_disabled_tunnel_gets_no_uplink_until_enabled(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, IFF_UP | IFF_POINTOPOINT));
     const spec_t off[] = {{"a", 0, FIRC_UPLINK_IFACE, "lo", true}};
     apply(&f, off, 1);
@@ -795,10 +798,9 @@ TEST a_disabled_tunnel_gets_no_uplink_until_enabled(void)
     PASS();
 }
 
-/* catches: an uplink switched to auto keeping its rule, or tunvless kept on the old mark */
 TEST switching_to_auto_drops_the_rule_and_the_mark(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, IFF_UP | IFF_POINTOPOINT));
     const spec_t iface[] = {{"a", 0, FIRC_UPLINK_IFACE, "lo", false}};
     apply(&f, iface, 1);
@@ -814,10 +816,9 @@ TEST switching_to_auto_drops_the_rule_and_the_mark(void)
     PASS();
 }
 
-/* catches: a reload rewriting the rule or restarting tunvless when nothing changed */
 TEST an_unchanged_reload_keeps_rule_and_process(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, IFF_UP | IFF_POINTOPOINT));
     const spec_t s[] = {{"a", 0, FIRC_UPLINK_IFACE, "lo", false}};
     apply(&f, s, 1);
@@ -825,7 +826,7 @@ TEST an_unchanged_reload_keeps_rule_and_process(void)
     pid_t pid = last_pid(&f, "tunvless0");
     apply(&f, s, 1);
     ASSERT_EQ(1, run_until_starts(&f, "tunvless0", 2, 700));
-    ASSERT(pid > 0 && kill(pid, 0) == 0);
+    ASSERT(pid > 0 && signal_child(pid, 0) == 0);
     ASSERT_EQ_FMT((size_t)1, count(&f, RTM_NEWRULE, 0, FIRC_RULE_PRIORITY_TUNNEL, AF_INET), "%zu");
     ASSERT_EQ_FMT((size_t)0, count(&f, RTM_DELRULE, 0, 0, 0), "%zu");
     fx_down(&f);
@@ -878,10 +879,9 @@ static bool run_until_file(fx_t *f, const char *path, char *buf, size_t cap, int
     return w.done;
 }
 
-/* catches: an excluded node sent, or the links not rewritten from the parsed nodes */
 TEST only_the_effective_links_reach_tunvless(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, 0));
     char in[256];
     snprintf(in, sizeof in, "%s/stdin", f.dir);
@@ -898,10 +898,9 @@ TEST only_the_effective_links_reach_tunvless(void)
     PASS();
 }
 
-/* catches: a filter or order edit restarting tunvless although the links it is sent stay the same */
 TEST a_filter_edit_keeps_tunvless_running(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, 0));
     apply_yaml(&f, TWO_LINKS);
     ASSERT_EQ(1, wait_starts(&f, "tunvless0", 1, 2000));
@@ -911,10 +910,9 @@ TEST a_filter_edit_keeps_tunvless_running(void)
     PASS();
 }
 
-/* catches: a changed list of sent links restarting tunvless, or never reaching it */
 TEST a_changed_sent_list_reaches_tunvless_without_a_restart(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, 0));
     char in[256];
     snprintf(in, sizeof in, "%s/stdin", f.dir);
@@ -1029,10 +1027,9 @@ TEST a_list_of_large_links_over_1_mib_is_sent_whole(void)
     PASS();
 }
 
-/* catches: a link-up ignored (uplink closed until a reload) or applied to an unrelated interface */
 TEST link_up_rewrites_the_default_of_its_own_uplink(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, 0));
     const spec_t s[] = {{"a", 0, FIRC_UPLINK_IFACE, "lo", false}};
     apply(&f, s, 1);
@@ -1046,10 +1043,9 @@ TEST link_up_rewrites_the_default_of_its_own_uplink(void)
     PASS();
 }
 
-/* catches: a re-read of every interface leaving tunnel uplinks out, or only the first of them rewritten */
 TEST a_reread_of_everything_rewrites_every_uplink(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, 0));
     const spec_t s[] = {{"a", 0, FIRC_UPLINK_IFACE, "lo", false}, {"b", 1, FIRC_UPLINK_IFACE, "lo", false},
                         {"c", 2, FIRC_UPLINK_AUTO, NULL, false}};
@@ -1064,10 +1060,9 @@ TEST a_reread_of_everything_rewrites_every_uplink(void)
     PASS();
 }
 
-/* catches: a stop leaving a child running or an uplink rule in the kernel */
 TEST stop_ends_children_then_removes_uplinks(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, IFF_UP | IFF_POINTOPOINT));
     const spec_t s[] = {{"a", 0, FIRC_UPLINK_IFACE, "lo", false}};
     apply(&f, s, 1);
@@ -1076,7 +1071,7 @@ TEST stop_ends_children_then_removes_uplinks(void)
     ASSERT(pid > 0);
     watch(&f, pid, 0);
     firc_tunrun_stop(f.run, 1000);
-    ASSERT(kill(pid, 0) == -1 && errno == ESRCH);
+    ASSERT(signal_child(pid, 0) == -1 && errno == ESRCH);
     ASSERT_EQ_FMT((size_t)1, count(&f, RTM_DELRULE, 0, FIRC_RULE_PRIORITY_TUNNEL, AF_INET), "%zu");
     ASSERT_EQ(0, g_dels_while_alive);
     fx_down(&f);
@@ -2239,7 +2234,6 @@ TEST a_stop_takes_the_watch_timer_off_the_loop(void)
     PASS();
 }
 
-/* catches: a tunnel removed from the config still read down while its child lives out the grace */
 TEST a_removed_tunnel_is_not_down_while_its_child_ends(void)
 {
     static fx_t f;
@@ -2252,7 +2246,7 @@ TEST a_removed_tunnel_is_not_down_while_its_child_ends(void)
     ASSERTm("fixture: starting reads down", firc_tunrun_device_down(f.run, "tunvless0"));
     apply(&f, NULL, 0);
     run_ms(&f, 200);
-    ASSERT_EQm("fixture: the child is still in its grace", 0, kill(pid, 0));
+    ASSERT_EQm("fixture: the child is still in its grace", 0, signal_child(pid, 0));
     ASSERT_FALSE(firc_tunrun_device_down(f.run, "tunvless0"));
     fx_down(&f);
     PASS();
@@ -2645,7 +2639,7 @@ TEST add_then_delete_during_a_restart_coalesces(void)
     ASSERT(run_until(&f, stdin_is, &(dev_text_t){"tunvless0", SEVEN_READY}, 3000));
     ASSERT_EQ(1, run_until_starts(&f, "tunvless2", 1, 3000));
     ASSERT_EQ(1, run_until_starts(&f, "tunvless3", 1, 3000));
-    ASSERT_EQ(0, kill(last_pid(&f, "tunvless3"), SIGKILL));
+    ASSERT_EQ(0, signal_child(last_pid(&f, "tunvless3"), SIGKILL));
     run_ms(&f, 300);
     pid_t first = last_pid(&f, "tunvless0");
     ASSERT_EQ(1, firc_tunrun_restart_desync(f.run));
@@ -3207,7 +3201,6 @@ TEST a_ready_naming_another_port_publishes_nothing(void)
     PASS();
 }
 
-/* catches: the port dropped while the child is down, so the rule vanishes and flows fall to the TUN unseen */
 TEST the_port_survives_an_exit_and_backoff(void)
 {
     static fx_t f;
@@ -3219,7 +3212,7 @@ TEST the_port_survives_an_exit_and_backoff(void)
     int calls = g_kx.n_ports;
     setenv("FAKE_MODE", "late", 1);
     setenv("FAKE_SLEEP", "5", 1);
-    kill(last_pid(&f, "tunvless0"), SIGKILL);
+    signal_child(last_pid(&f, "tunvless0"), SIGKILL);
     ASSERT_EQ(FIRC_TUN_ST_BACKOFF, run_until_status(&f, "a", FIRC_TUN_ST_BACKOFF, 2000));
     ASSERT_EQ(3600, tcp_port_of(&f, "a"));
     ASSERT_EQ(3600, g_kx.ports[0]);
@@ -4262,7 +4255,6 @@ TEST user_with_space_is_percent_encoded(void)
     PASS();
 }
 
-/* catches: a dead child's inbounds still reported up through its backoff */
 TEST a_child_that_died_shows_its_inbounds_starting(void)
 {
     static fx_t f;
@@ -4275,7 +4267,7 @@ TEST a_child_that_died_shows_its_inbounds_starting(void)
     unsetenv("FAKE_AFTER");
     ASSERT(was_up);
     pid_t pid = last_pid(&f, "tunvless0");
-    ASSERT(pid > 0 && kill(pid, SIGKILL) == 0);
+    ASSERT(pid > 0 && signal_child(pid, SIGKILL) == 0);
     static const char *const starting[] = {"1081", "starting"};
     ASSERT(run_until(&f, ib_state_is, starting, 2000));
     ASSERT_EQ(1, starts_of(&f, "tunvless0"));
@@ -4806,7 +4798,7 @@ TEST fallback_verb_at_target_ready_and_reap(void)
     ASSERT(firc_tunrun_fallback_up(f.run, "d"));
     pid_t target = pid_of(&f, "tunvless1");
     ASSERT(target > 0);
-    kill(target, SIGKILL);
+    signal_child(target, SIGKILL);
     ASSERT(run_until_tail(&f, "tunvless0", "fallback down\n", 3000));
     ASSERT_STR_EQ("\npinall\n\nmapall\n\nfallback down\nfallback up\nfallback down\n", stdin_of(&f, "tunvless0"));
     ASSERT_FALSE(firc_tunrun_fallback_up(f.run, "d"));
@@ -4894,7 +4886,7 @@ TEST a_recreated_target_is_up_again_with_its_route(void)
     fake_rtnl_set_link_flags(f.kernel, 0);
     pid_t target = pid_of(&f, "tunvless1");
     ASSERT(target > 0);
-    kill(target, SIGKILL);
+    signal_child(target, SIGKILL);
     ASSERT(run_until_tail(&f, "tunvless0", "fallback down\n", 3000));
     ASSERT_EQ_FMT((size_t)1, dfb_routes(&f, RTM_DELROUTE, 21), "%zu");
     ASSERT_EQ(FIRC_OK, firc_tunrun_restart(f.run, "v"));
@@ -5020,7 +5012,7 @@ static bool svc_state_is(fx_t *f, const void *arg)
 
 TEST tunrun_svc_state_kept_across_set_change(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, 0));
     memset(&g_svc_seen, 0, sizeof g_svc_seen);
     firc_tunrun_on_svc(f.run, svc_seen, &g_svc_seen);
@@ -5058,7 +5050,7 @@ TEST tunrun_svc_state_kept_across_set_change(void)
 
 TEST tunrun_svc_state_survives_a_child_restart(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, 0));
     setenv("FAKE_MODE", "nodes", 1);
     setenv("FAKE_EVENTS", "{\"type\":\"active\",\"nodes\":[\"A\"]}\n" SVC_A, 1);
@@ -5080,7 +5072,7 @@ TEST tunrun_svc_state_survives_a_child_restart(void)
 
 TEST tunrun_svc_event_for_removed_url_ignored(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, 0));
     memset(&g_svc_seen, 0, sizeof g_svc_seen);
     firc_tunrun_on_svc(f.run, svc_seen, &g_svc_seen);
@@ -5113,7 +5105,7 @@ TEST tunrun_svc_event_for_removed_url_ignored(void)
 
 TEST tunrun_svc_desync_is_not_checked(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, 0));
     setenv("FAKE_MODE", "desync", 1);
     char dir[128];
@@ -5158,7 +5150,7 @@ static bool stdin_has(fx_t *f, const void *arg)
 
 TEST tunrun_svc_source_feeds_every_apply_and_refresh(void)
 {
-    fx_t f;
+    static fx_t f;
     ASSERT(fx_up(&f, 0));
     firc_event_reset_for_test();
     char dir[128];
