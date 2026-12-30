@@ -152,7 +152,7 @@
   );
 
   const scopeOptions = $derived([
-    { value: "firc", label: t("Only through firc") },
+    { value: "firc", label: t("Only in groups") },
     { value: "all", label: t("All connections") },
   ]);
   const viewOptions = $derived([
@@ -322,7 +322,7 @@
     );
 
   function pathText(r: Row): string {
-    if (isPast(r.c)) return t("past firc, by the router's own route");
+    if (isPast(r.c)) return `${r.group} → ${r.way}`;
     if (!r.c.group) return r.way;
     const parts = [r.group, r.c.interface ?? ""];
     if (r.c.tunnel && r.way !== r.c.interface) parts.push(r.way);
@@ -352,7 +352,7 @@
       <span class="dev" title={r.device === r.c.client ? r.device : `${r.device} · ${r.c.client}`}
         >{r.device}</span
       >
-      <span class="grp" class:past={!r.c.group} title={r.group}>{r.c.group ? r.group : "—"}</span>
+      <span class="grp" class:past={!r.c.group} title={r.group}>{r.group}</span>
       <span
         class="way"
         class:past={!r.c.group}
@@ -499,8 +499,8 @@
   >
     {#if data}
       <div class="sum">
-        <span>{t("through firc: {n}").replace("{n}", () => String(data!.firc))}</span>
-        <span>{t("past firc: {n}").replace("{n}", () => String(data!.past))}</span>
+        <span>{t("in groups: {n}").replace("{n}", () => String(data!.firc))}</span>
+        <span>{t("no group: {n}").replace("{n}", () => String(data!.past))}</span>
         {#if data.partial}
           <span class="cut">{t("Not everything is shown: there are too many connections")}</span>
         {/if}
@@ -529,7 +529,9 @@
       <p class="empty">{t("Reading the connections…")}</p>
     {:else if data.connections.length === 0}
       <p class="empty">
-        {scope === "firc" ? t("Nothing goes through firc now.") : t("No connections are open now.")}
+        {scope === "firc"
+          ? t("Nothing goes through the groups now.")
+          : t("No connections are open now.")}
       </p>
     {:else if shown.length === 0}
       <p class="empty">
