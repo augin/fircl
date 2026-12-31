@@ -206,6 +206,9 @@ check "the kernel holds the chain as written" "-A FIRC_DSCP -m conntrack --ctdir
 -A FIRC_DSCP -i d0 -j RETURN
 -A FIRC_DSCP -i p0 -j RETURN
 -A FIRC_DSCP -m addrtype --dst-type LOCAL -j RETURN
+-A FIRC_DSCP -d 10.77.0.0/24 -j RETURN
+-A FIRC_DSCP -d 10.78.1.0/24 -j RETURN
+-A FIRC_DSCP -d 10.78.2.0/24 -j RETURN
 -A FIRC_DSCP -m mark ! --mark 0x40000000/0x40000000 -m dscp --dscp 0x2e -j FIRC_0000bb01D
 -A FIRC_DSCP -m mark ! --mark 0x40000000/0x40000000 -m dscp --dscp 0x0a -j MARK --set-xmark 0x40030000/0x40ff0000
 -A FIRC_DSCP -m dscp --dscp 0x0a -j CONNMARK" \
