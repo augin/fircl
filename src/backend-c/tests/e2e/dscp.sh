@@ -38,6 +38,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 
+# Keep IPv6 link-local DAD from firing an address event: this port re-reads the neighbour table then,
+# and the test's source addresses share one MAC, which would expand the device deny to all of them.
+sysctl -qw net.ipv6.conf.all.disable_ipv6=1 net.ipv6.conf.default.disable_ipv6=1
 ip link set lo up
 sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.all.rp_filter=0
 ip netns add $N
