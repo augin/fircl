@@ -35,7 +35,7 @@
   } from "../../../components/ui/icons";
   import { splitDevice } from "../../../data/iface-choices";
   import { counted } from "../../../utils/plural";
-  import { usageAlert } from "../sub-usage";
+  import { carriedTexts, usageAlert } from "../sub-usage";
   import { descriptionProblem, formatRate } from "../tunnel-editor";
   import { tunnelLook } from "../tunnel-state";
   import type { ClientTunnel } from "../tunnels-data";
@@ -76,6 +76,7 @@
   const links = $derived(tunnel.sources.filter((s) => s.kind === "link"));
   const listening = $derived((live?.inbounds ?? []).filter((ib) => ib.state === "up"));
   const toned = $derived(Boolean(look) && look?.color !== "var(--text-2)");
+  const carried = $derived(live ? carriedTexts(live.traffic, t) : []);
   const alerts = $derived.by(() => {
     const now = Date.now() / 1000;
     return (live?.subscriptions ?? []).flatMap((s) => {
@@ -254,6 +255,14 @@
                 ><span class="sep" aria-hidden="true">·</span>{#if subscriptions.length > 0}<RSS
                     size={15}
                   />{:else}<Link size={15} />{/if}<span>{sourcesText}</span></span
+              >
+            {/if}
+            {#if carried.length > 0}
+              <span class="it wraps" data-traffic
+                ><span class="sep" aria-hidden="true">·</span><span
+                  ><span class="whole">{carried[0]}</span> ·
+                  <span class="whole">{carried[1]}</span></span
+                ></span
               >
             {/if}
             <span class="it wraps"
@@ -463,6 +472,9 @@
   }
   .it.wraps {
     white-space: normal;
+  }
+  .whole {
+    white-space: nowrap;
   }
   .sep {
     flex: none;

@@ -41,6 +41,9 @@
 #ifndef FIRC_HWID_PATH
 #define FIRC_HWID_PATH "/var/lib/firc/hwid"
 #endif
+#ifndef FIRC_TRAFFIC_PATH
+#define FIRC_TRAFFIC_PATH "/var/lib/firc/traffic"
+#endif
 #ifndef FIRC_SH_BIN
 #define FIRC_SH_BIN "/bin/sh"
 #endif
@@ -89,6 +92,12 @@ static inline const char *firc_hwid_path(void)
 {
     const char *p = getenv("FIRC_HWID_PATH");
     return p != NULL && p[0] != 0 ? p : FIRC_HWID_PATH;
+}
+
+static inline const char *firc_traffic_path(void)
+{
+    const char *p = getenv("FIRC_TRAFFIC_PATH");
+    return p != NULL && p[0] != 0 ? p : FIRC_TRAFFIC_PATH;
 }
 
 static inline const char *firc_disabled_path(void)
