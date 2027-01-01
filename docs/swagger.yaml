@@ -285,8 +285,9 @@ definitions:
           subnet of app.dnsProxy.forceRemap53Exclude (at most 64). It does
           nothing while app.dnsProxy.disableRemap53 is true. app.traffic.disk
           (live, true by default) keeps the tunnels' traffic of the day and
-          the month in /opt, written once in 10 minutes at most; off, the
-          file moves to /tmp within 10 s and a reboot starts from zero.
+          the month on disk (/var/lib/firc/traffic), written once in 10 minutes
+          at most; off, the file moves to the RAM run directory
+          (/run/firc/traffic) within 10 s and a reboot starts from zero.
         example:
           app.dnsProxy.upstream.address: 127.0.0.1
           app.dnsProxy.upstream.port: 53
