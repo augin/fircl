@@ -43,6 +43,7 @@ case "$ACTION" in
     rm -rf /var/lib/firc/update
     rm -rf /var/lib/firc/lists
     rm -f /var/lib/firc/hwid
+    rm -f /var/lib/firc/traffic
     rmdir /var/lib/firc 2>/dev/null
     ;;
   upgrade|deconfigure) ;;
