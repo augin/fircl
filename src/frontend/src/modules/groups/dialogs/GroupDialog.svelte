@@ -582,7 +582,9 @@
     <div class="preview-result">
       {#if previewByWan}
         <div class="preview-note gd-preview-wan">
-          {t("Fetched by the WAN: the group's interface is used once the group is saved")}
+          {t(
+            "Fetched by the router's routes: the group's interface is used once the group is saved",
+          )}
         </div>
       {/if}
       <div class="preview-counts">
@@ -1343,6 +1345,12 @@
 
     .gd-add-line .gd-list-field {
       flex-basis: 100%;
+    }
+
+    .gd-list-via {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.3rem;
     }
   }
 
